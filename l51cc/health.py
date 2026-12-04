@@ -19,7 +19,7 @@ import threading
 from dataclasses import dataclass
 from typing import Callable
 
-from . import hotkeys
+from . import dial, hotkeys
 from .hw import DEV_TUXEDO_IO, Fans, Keyboard
 from .power import Power
 
@@ -28,10 +28,19 @@ OK, WARN, BAD, INFO = "ok", "warn", "bad", "info"
 FIX_INSTALLER = "installer"
 FIX_HOTKEYS = "start_hotkeys"
 FIX_TRAY = "start_tray"
+FIX_HUION = "huion_switcher"
+FIX_DIAL = "start_dial"
 
 INSTALLER_NAME = "install-drivers.sh"
 SERVICE_NAME = "l51cc-drivers.service"
 DEV_UINPUT = "/dev/uinput"
+
+# Huion devices whose pad buttons and dial only work once `huion-switcher` has put them into
+# tablet mode (the kernel ships the matching HID-BPF program). The Kamvas pens are handled by
+# the kernel's uclogic driver and need nothing.
+HUION_VENDOR = "0000256C"
+HUION_SWITCHER = "/usr/lib/udev/huion-switcher"
+HUION_SWITCHED_DEVICES = {"00000069": "Keydial K20"}   # USB product id -> name
 
 
 @dataclass
@@ -40,7 +49,7 @@ class Check:
     title: str
     state: str                  # "ok" | "warn" | "bad" | "info"
     detail: str                 # one short human sentence
-    fix: str | None = None      # None, "installer", "start_hotkeys" or "start_tray"
+    fix: str | None = None      # None, "installer", "start_hotkeys", "start_tray", "huion_switcher" or "start_dial"
 
 
 # --------------------------------------------------------------------------- #
@@ -232,6 +241,66 @@ def _check_music() -> Check:
     return Check("music", title, WARN, "Install pulseaudio-utils (parec) for music-reactive lighting.")
 
 
+def _huion_devices() -> dict[str, bool]:
+    """Connected Huion devices that need the switcher: {product id: already in tablet mode}.
+
+    huion-switcher publishes HUION_FIRMWARE_ID on the device's udev record once it has switched it.
+    """
+    found: dict[str, bool] = {}
+    for node in glob.glob("/sys/class/hidraw/hidraw*"):
+        try:
+            with open(os.path.join(node, "device", "uevent")) as f:
+                uevent = f.read()
+        except OSError:
+            continue
+        hid_id = next((ln.split("=", 1)[1] for ln in uevent.splitlines() if ln.startswith("HID_ID=")), "")
+        parts = hid_id.upper().split(":")
+        if len(parts) != 3 or parts[1] != HUION_VENDOR or parts[2] not in HUION_SWITCHED_DEVICES:
+            continue
+        switched = False
+        try:
+            with open(os.path.join(node, "dev")) as f:
+                devnum = f.read().strip()
+            with open(f"/run/udev/data/c{devnum}") as f:
+                switched = any(ln.startswith("E:HUION_FIRMWARE_ID=") for ln in f)
+        except OSError:
+            pass
+        found[parts[2]] = found.get(parts[2], False) or switched
+    return found
+
+
+def _check_huion() -> Check | None:
+    """Only shown while a device that needs the switcher is plugged in."""
+    title = "Huion tablet mode"
+    found = _huion_devices()
+    if not found:
+        return None
+    names = ", ".join(HUION_SWITCHED_DEVICES[pid] for pid in sorted(found))
+    if not os.path.exists(HUION_SWITCHER):
+        fix = FIX_HUION if shutil.which("dnf") else None
+        return Check("huion", title, WARN,
+                     f"{names}: install huion-switcher so the buttons and dial work.", fix)
+    if not all(found.values()):
+        return Check("huion", title, WARN,
+                     f"{names} is still in keyboard mode. Unplug it and plug it in again.")
+    return Check("huion", title, OK, f"{names} is in tablet mode (pad buttons and dial available).")
+
+
+def _check_dial() -> Check | None:
+    """Only shown once the K20 is in tablet mode."""
+    if not _huion_devices().get("00000069", False):
+        return None
+    title = "Huion dial"
+    if dial.can_read_device() is False:
+        return Check("dial", title, WARN, "No permission to read the dial (udev rule missing).", FIX_INSTALLER)
+    cfg = dial.settings()
+    if not cfg["enabled"]:
+        return Check("dial", title, INFO, "Turned off in the Hotkeys page.")
+    if not dial.service_running():
+        return Check("dial", title, WARN, "The dial service is not running, so the dial does nothing.", FIX_DIAL)
+    return Check("dial", title, OK, f"Dial is active: {dial.MODES[cfg['mode']].lower()}.")
+
+
 def _check_secure_boot(sb: bool | None) -> Check:
     title = "Secure Boot"
     if sb is None:
@@ -241,7 +310,7 @@ def _check_secure_boot(sb: bool | None) -> Check:
     return Check("secureboot", title, INFO, "Off. Drivers load without signing.")
 
 
-def _safe(fn: Callable[..., Check], ident: str, title: str, *args) -> Check:
+def _safe(fn: Callable[..., Check | None], ident: str, title: str, *args) -> Check | None:
     try:
         return fn(*args)
     except Exception as exc:  # a broken check must never take the page down
@@ -254,7 +323,7 @@ def run_checks() -> list[Check]:
         sb = _secure_boot()
     except Exception:
         sb = None
-    return [
+    checks = [
         _safe(_check_drivers, "drivers", "Hardware drivers", sb),
         _safe(_check_fans, "fans", "Fan control"),
         _safe(_check_keyboard, "keyboard", "Keyboard backlight"),
@@ -264,8 +333,11 @@ def run_checks() -> list[Check]:
         _safe(_check_tray, "tray", "Tray icon"),
         _safe(_check_rebuild, "rebuild", "Automatic driver rebuild"),
         _safe(_check_music, "music", "Music capture"),
+        _safe(_check_huion, "huion", "Huion tablet mode"),
+        _safe(_check_dial, "dial", "Huion dial"),
         _safe(_check_secure_boot, "secureboot", "Secure Boot", sb),
     ]
+    return [c for c in checks if c is not None]
 
 
 def summary(checks: list[Check]) -> tuple[str, str]:
@@ -313,6 +385,11 @@ def run_fix(fix_id: str) -> str:
     try:
         if fix_id == FIX_INSTALLER:
             path = installer_path()
+            packaged = "/usr/libexec/l51cc-build-drivers"
+            if not path and os.access(packaged, os.X_OK):
+                # RPM install: the permissions and the service are already packaged; (re)build the modules.
+                _spawn(["pkexec", packaged], dict(os.environ))
+                return "Building the drivers. Enter your password when asked."
             if not path:
                 return "Could not find install-drivers.sh"
             env = dict(os.environ)
@@ -322,6 +399,15 @@ def run_fix(fix_id: str) -> str:
         if fix_id == FIX_HOTKEYS:
             hotkeys.ensure_service()
             return "Starting the hotkey service"
+        if fix_id == FIX_DIAL:
+            dial.ensure_service()
+            return "Starting the dial service"
+        if fix_id == FIX_HUION:
+            dnf = shutil.which("dnf")
+            if not dnf:
+                return "dnf was not found; install huion-switcher with your package manager"
+            _spawn(["pkexec", dnf, "install", "-y", "huion-switcher"], dict(os.environ))
+            return "Installing huion-switcher. Enter your password, then replug the tablet."
         if fix_id == FIX_TRAY:
             pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             env = dict(os.environ)

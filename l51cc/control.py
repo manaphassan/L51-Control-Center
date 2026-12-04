@@ -63,6 +63,25 @@ def kbd_state(kbd: Keyboard) -> dict:
     }
 
 
+def kbd_live_state(kbd: Keyboard) -> dict:
+    """What the keyboard is doing right now, including temporary (unsaved) scene changes.
+
+    kbd_state() is the *saved* preference; this is reality: a running animation's parameters,
+    otherwise the static colour and brightness read back from the hardware.
+    """
+    anim = read_anim_state()
+    if anim and anim.get("effect", "none") != "none":
+        return {k: anim[k] for k in ("brightness", "color", "effect", "speed")}
+    st = kbd_state(kbd)
+    try:
+        st["brightness"] = kbd.get_brightness()
+        st["color"] = list(kbd.get_color() or st["color"])
+    except (OSError, ValueError):
+        pass
+    st["effect"] = "none"
+    return st
+
+
 def kbd_apply(
     kbd: Keyboard,
     brightness: int | None = None,
@@ -236,10 +255,7 @@ def set_fan_curve(fans: Fans, points=None, persist: bool = True) -> list[tuple[i
     pts = curves.sanitize(points) if points is not None else fan_curve_points()
     if persist:
         save_config(fan_curve=[list(p) for p in pts])
-    temp = max_temperature(fans)
-    if temp >= GUARD_TEMP_C:
-        raise HardwareError(f"refusing fan curve: system is already at {GUARD_TEMP_C} C or hotter")
-    duty = max(FAN_MIN_PERCENT, min(100, round(curves.interpolate(pts, temp))))
+    duty = max(FAN_MIN_PERCENT, min(100, curves.duty_for(pts, max_temperature(fans), GUARD_TEMP_C)))
     fans.set_percent(duty)
     _write_fan_state({"mode": "curve", "points": [list(p) for p in pts]})
     _write_fan_now(duty)
@@ -352,7 +368,7 @@ def run_guard() -> int:
                     break
                 time.sleep(GUARD_INTERVAL_S)
                 continue
-            if temp >= GUARD_TEMP_C:
+            if temp >= GUARD_TEMP_C and state.get("mode") != "curve":
                 set_fan_auto(fans)
                 _notify(
                     "Fans returned to automatic",
@@ -363,7 +379,7 @@ def run_guard() -> int:
                 # The state file is the source of truth: a new curve (or a scene change) may have
                 # set the fans since our last pass, and we must continue from there.
                 applied = state.get("percent")
-                duty = curves.next_duty(state.get("points"), temp, applied)
+                duty = curves.next_duty(state.get("points"), temp, applied, GUARD_TEMP_C)
                 if duty is not None and fan_state().get("mode") == "curve":   # still wanted?
                     try:
                         fans.set_percent(duty)

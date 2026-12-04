@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import control
@@ -187,6 +188,40 @@ def _boost(args) -> int:
     return 0
 
 
+def _doctor(_args) -> int:
+    """Print a diagnostic report suitable for pasting into a bug report."""
+    import platform
+    import subprocess
+
+    from . import __version__, health
+
+    def read(path: str) -> str:
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return "?"
+
+    def run(*cmd: str) -> str:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip() or "?"
+        except (OSError, subprocess.SubprocessError):
+            return "?"
+
+    print(f"L51 Control Center {__version__}")
+    print(f"Machine      : {read('/sys/class/dmi/id/sys_vendor')} {read('/sys/class/dmi/id/product_name')}"
+          f" (BIOS {read('/sys/class/dmi/id/bios_version')})")
+    print(f"Kernel       : {platform.release()}   Python {platform.python_version()}")
+    print(f"Desktop      : {os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {os.environ.get('XDG_SESSION_TYPE', '?')}")
+    print(f"Modules      : {', '.join(m for m in ('tuxedo_io', 'tuxedo_keyboard', 'clevo_acpi', 'clevo_wmi') if f'{m} ' in read('/proc/modules')) or 'none loaded'}")
+    print(f"Rebuild unit : {run('systemctl', 'is-enabled', 'l51cc-drivers.service')} / {run('systemctl', 'is-active', 'l51cc-drivers.service')}")
+    print("Checks:")
+    marks = {"ok": "ok  ", "warn": "WARN", "bad": "FAIL", "info": "info"}
+    for c in health.run_checks():
+        print(f"  [{marks.get(c.state, c.state)}] {c.title}: {c.detail}")
+    return 0
+
+
 def _keys(args) -> int:
     from . import hotkeys
     from .actions import all_actions
@@ -219,6 +254,48 @@ def _keys(args) -> int:
     return hotkeys.HotkeyService().run()
 
 
+def _dial(args) -> int:
+    from . import dial
+
+    changed = False
+    if any(v is not None for v in (args.mode, args.invert, args.cycle, args.custom_cw, args.custom_ccw, args.osd, args.clicks_per_step)) \
+            or args.enable or args.disable:
+        dial.save_settings(
+            enabled=True if args.enable else False if args.disable else None,
+            mode=args.mode,
+            invert=args.invert,
+            cycle=[m.strip() for m in args.cycle.split(",") if m.strip()] if args.cycle is not None else None,
+            custom_cw=args.custom_cw,
+            custom_ccw=args.custom_ccw,
+            osd=args.osd,
+            divider=args.clicks_per_step,
+        )
+        changed = True
+    if args.layout:
+        dial.apply_layout(args.layout)
+        print(f"applied the {args.layout!r} button layout")
+        changed = True
+    if args.button:
+        key, binding = args.button
+        index = dial.parse_key(key)
+        dial.set_button(index, binding)
+        print(f"{dial.key_name(index)} -> {dial.validate_binding(binding, check_action=False)}")
+        changed = True
+    if changed or args.status or args.buttons:
+        s = dial.settings()
+        print(f"dial: {'on' if s['enabled'] else 'off'}, preset {s['mode']} ({dial.MODES[s['mode']]}), "
+              f"direction {'inverted' if s['invert'] else 'normal'}")
+        print(f"press cycles through: {', '.join(s['cycle'])}")
+        if args.buttons or args.status:
+            for i in range(dial.BUTTON_COUNT):
+                print(f"  {dial.key_name(i):11s} -> {s['buttons'].get(i, 'none')}")
+        print(f"dial acts every {s['divider']} click(s)")
+        if changed and dial.service_running():
+            print("(the running service picks this up by itself)")
+        return 0
+    return dial.DialService(dump=args.dump).run()
+
+
 def _window(args) -> int:
     from .ui.app import run
 
@@ -233,6 +310,9 @@ def _tray(_args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="l51cc", description="Level51 NH50_70RH control center")
+    from . import __version__
+
+    parser.add_argument("--version", action="version", version=f"l51cc {__version__}")
     sub = parser.add_subparsers(dest="cmd")
 
     sub.add_parser("status", help="show keyboard and fan status").set_defaults(func=_status)
@@ -257,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--epp", help="performance | balance_performance | balance_power | power")
     p.set_defaults(func=_power)
 
+    sub.add_parser("doctor", help="print a diagnostic report for bug reports").set_defaults(func=_doctor)
+
     p = sub.add_parser("scene", help="list or apply a scene")
     p.add_argument("name", nargs="?", help="scene key, e.g. gaming | work | night | stream")
     p.set_defaults(func=_scene)
@@ -273,8 +355,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--unbind", metavar="KEY", help="make a key pass through unchanged")
     p.set_defaults(func=_keys)
 
+    p = sub.add_parser("dial", help="Huion Keydial K20: dial presets and pad buttons")
+    p.add_argument("--mode", choices=["scroll", "hscroll", "zoom", "volume", "kbd_brightness", "brush_size", "undo_redo", "custom"],
+                   help="switch the dial to this preset now")
+    p.add_argument("--cycle", metavar="A,B,C", help="presets the dial-press button cycles through, e.g. scroll,volume,brush_size")
+    p.add_argument("--invert", action=argparse.BooleanOptionalAction, default=None, help="reverse the direction")
+    p.add_argument("--custom-cw", metavar="KEYS", help='"custom" preset, clockwise shortcut, e.g. "ctrl+plus"')
+    p.add_argument("--custom-ccw", metavar="KEYS", help='"custom" preset, counter-clockwise shortcut')
+    p.add_argument("--osd", action=argparse.BooleanOptionalAction, default=None, help="show the preset on screen when it changes")
+    p.add_argument("--clicks-per-step", type=int, metavar="N", help="dial sensitivity: act on every Nth click (1-5, default 1)")
+    p.add_argument("--button", nargs=2, metavar=("KEY", "BINDING"),
+                   help='bind key 1-18 (as drawn on the Huion page) or "dial" (the press): none | keys:ctrl+z | keys:ctrl (hold) | mouse:ctrl+left | '
+                        'run:firefox | action:mute | dial:cycle | dial:mode:volume')
+    p.add_argument("--layout", choices=["huion", "clear"], help="fill all buttons with Huion's default layout, or clear them")
+    p.add_argument("--buttons", action="store_true", help="list the button bindings")
+    p.add_argument("--enable", action="store_true", help="turn the service on")
+    p.add_argument("--disable", action="store_true", help="turn the service off")
+    p.add_argument("--status", action="store_true", help="show the settings and button bindings")
+    p.add_argument("--dump", action="store_true", help="run in the foreground and only print dial steps and button presses (debugging)")
+    p.set_defaults(func=_dial)
+
     p = sub.add_parser("window", help="open the control center window")
-    p.add_argument("--page", choices=["dashboard", "scenes", "keyboard", "fans", "power", "hotkeys", "health"], help="page to show")
+    p.add_argument("--page", choices=["dashboard", "scenes", "keyboard", "fans", "power", "hotkeys", "huion", "health"], help="page to show")
     p.set_defaults(func=_window)
     sub.add_parser("tray", help="run the system tray app").set_defaults(func=_tray)
     sub.add_parser("guard", help=argparse.SUPPRESS).set_defaults(func=lambda _a: control.run_guard())

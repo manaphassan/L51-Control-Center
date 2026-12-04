@@ -19,7 +19,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("AppIndicator3", "0.1")
 from gi.repository import AppIndicator3, GLib, Gtk  # noqa: E402
 
-from . import control, curves, hotkeys, scenes  # noqa: E402
+from . import control, curves, dial, hotkeys, scenes  # noqa: E402
 from .actions import game_mode_on, game_mode_toggle  # noqa: E402
 from .automation import Automation  # noqa: E402
 from .hw import Fans, HardwareError, Keyboard  # noqa: E402
@@ -70,6 +70,8 @@ class TrayApp:
             _notify("CPU power", str(exc))
         if control.load_config().get("hotkeys_enabled", True):
             hotkeys.ensure_service()
+        if dial.settings()["enabled"]:
+            dial.ensure_service()   # idles until a Huion Keydial K20 in tablet mode is plugged in
 
         self._refresh()
         GLib.timeout_add(REFRESH_MS, self._refresh)
@@ -233,6 +235,7 @@ class TrayApp:
 
     def _quit(self, *_args) -> None:
         hotkeys.stop_service()
+        dial.stop_service()
         # Leave the LED in its static colour; the saved effect resumes on next start.
         try:
             if self.kbd.available:

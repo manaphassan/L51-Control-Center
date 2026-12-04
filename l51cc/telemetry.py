@@ -40,11 +40,11 @@ class Sample:
 
 def classify(temp: float | None, load: float, watts: float | None, pl1: int | None, throttled: bool) -> tuple[str, str, bool]:
     """Pure decision logic: (status text, level, power_limited)."""
-    if throttled:
-        if temp is not None and temp >= 85:
-            return "Thermal throttling", "bad", False
+    if throttled and temp is not None and temp >= 85:
+        return "Thermal throttling", "bad", False
+    if throttled and load >= 50:
         # The kernel counter also ticks when the firmware asserts PROCHOT for power reasons
-        # (adapter limit, EC policy), so below 85 C do not claim the CPU is too hot.
+        # (adapter limit, EC policy). That only matters while the CPU is actually busy.
         return "Throttled by firmware", "warn", False
     if watts is not None and pl1 and load >= 70 and watts >= pl1 * 0.95:
         return f"Power-limited at {pl1} W", "warn", True

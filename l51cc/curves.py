@@ -58,9 +58,16 @@ def interpolate(points, temp: float) -> float:
     return float(pts[-1][1])
 
 
-def next_duty(points, temp: float, applied: int | None) -> int | None:
+def duty_for(points, temp: float, guard: float = 85.0) -> int:
+    """Target duty for a temperature: the curve, but never anything below 100 % at or above `guard`."""
+    if temp >= guard:
+        return DUTY_MAX
+    return round(interpolate(points, temp))
+
+
+def next_duty(points, temp: float, applied: int | None, guard: float = 85.0) -> int | None:
     """Smoothed target: rise at once, fall slowly. Returns None when nothing should change."""
-    target = round(interpolate(points, temp))
+    target = duty_for(points, temp, guard)
     if applied is None:
         return target
     if target > applied:
