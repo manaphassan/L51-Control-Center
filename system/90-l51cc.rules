@@ -1,0 +1,8 @@
+# Level51 NH50_70RH control center: give the logged-in admin user access to the
+# Clevo fan interface and the keyboard backlight LEDs created by tuxedo-drivers.
+
+# Fan control ioctl node (tuxedo_io)
+SUBSYSTEM=="tuxedo_io", KERNEL=="tuxedo_io", GROUP="wheel", MODE="0660"
+
+# Keyboard backlight LED class devices (white or per-zone RGB)
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/sh -c 'for f in brightness multi_intensity; do [ -e /sys%p/$$f ] && chgrp wheel /sys%p/$$f && chmod g+w /sys%p/$$f; done; true'"
