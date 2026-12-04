@@ -53,6 +53,8 @@ install_as_root() {
 
   install -m 644 "$HERE/system/90-l51cc.rules"      /etc/udev/rules.d/90-l51cc.rules
   install -m 644 "$HERE/system/l51cc-modules.conf"  /etc/modules-load.d/l51cc.conf
+  install -m 644 "$HERE/system/l51cc-tmpfiles.conf" /etc/tmpfiles.d/l51cc.conf
+  systemd-tmpfiles --create /etc/tmpfiles.d/l51cc.conf || echo "warning: systemd-tmpfiles failed" >&2
 
   if [ "$kver" = "$(uname -r)" ]; then
     # Order matters: compatibility check first, then the keyboard core, then the Clevo interfaces.

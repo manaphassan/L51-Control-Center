@@ -6,3 +6,6 @@ SUBSYSTEM=="tuxedo_io", KERNEL=="tuxedo_io", GROUP="wheel", MODE="0660"
 
 # Keyboard backlight LED class devices (white or per-zone RGB)
 ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/sh -c 'for f in brightness multi_intensity; do [ -e /sys%p/$$f ] && chgrp wheel /sys%p/$$f && chmod g+w /sys%p/$$f; done; true'"
+
+# Virtual keyboard used by the hotkey service (re-injects keys it does not handle)
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
