@@ -73,7 +73,9 @@ output into bug reports.
 * **Fans**: gauges for both fans and the CPU, Auto / Manual / **Curve** modes, speed slider, presets, and a draggable curve editor.
 * **Power**: profile tiles plus PL1, PL2, turbo and energy-preference controls.
 * **Hotkeys**: bind keys to actions, with "Add shortcut…" to capture a new key.
-* **Health**: green/amber/red checks for drivers, permissions, services and the tray, each with a one-click fix.
+* **Health**: green/amber/red checks for drivers, permissions, services and the tray, each with a one-click fix. When a Huion
+  Keydial K20 is plugged in it also checks that `huion-switcher` is installed and the device is in tablet mode (pad buttons and
+  dial), and offers to install it.
 
 The menu (top left) has *Reduce motion*, *Use system accent colour* (the app ships its own violet accent), the welcome tour and About.
 
