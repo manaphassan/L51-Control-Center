@@ -16,7 +16,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import control, hotkeys  # noqa: E402
 from ..actions import ACTIONS  # noqa: E402
-from ..effects import EFFECTS, MUSIC_EFFECTS  # noqa: E402
+from ..effects import EFFECTS, MUSIC_EFFECTS, REACTIVE_EFFECTS  # noqa: E402
+from ..keypos import read_ripples  # noqa: E402
 from ..hw import COLORS, FAN_MIN_PERCENT, Fans, HardwareError, Keyboard, cpu_package_temp  # noqa: E402
 from ..power import (  # noqa: E402
     EPP_CHOICES,
@@ -38,7 +39,7 @@ FAN_DEBOUNCE_MS = 300
 POWER_DEBOUNCE_MS = 350
 
 # effects whose colour comes from the animation itself, not from the colour sliders
-SELF_COLORED = ("rainbow", "rainbow-breathing", "random", "music")
+SELF_COLORED = ("rainbow", "rainbow-breathing", "random", "music", "reactive")
 FAN_PRESETS = [30, 50, 70, 100]
 
 PAGES = [
@@ -51,7 +52,9 @@ PAGES = [
 
 # keys that always get a row, even before they are customised
 KNOWN_BINDINGS = [
-    "fn+KEY_SPACE",
+    "fn+alt+KEY_SPACE",
+    "fn+KEY_GRAVE",
+    *[f"fn+KEY_F{i}" for i in range(1, 13)],
     "KEY_KBDILLUMTOGGLE",
     "KEY_KBDILLUMUP",
     "KEY_KBDILLUMDOWN",
@@ -158,7 +161,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.sync_from_state(force=True)
         self._tick()
         GLib.timeout_add(1000, self._tick)
-        GLib.timeout_add(120, self._tick_preview)
+        GLib.timeout_add(50, self._tick_preview)
 
     # ------------------------------------------------------------------ shell
     def _build_shell(self) -> None:
@@ -290,7 +293,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Keyboard
         card, body = _card("Keyboard lighting", "l51-keyboard-symbolic")
-        self.d_preview = KeyboardPreview(self._led_source, height=130)
+        self.d_preview = KeyboardPreview(self._led_source, height=130, ripples=read_ripples)
         body.append(self.d_preview)
         foot = Gtk.Box(spacing=10)
         self.d_kbd_sub = _label("", "sub")
@@ -368,7 +371,7 @@ class MainWindow(Adw.ApplicationWindow):
             return root
 
         card, body = _card("Live preview", "l51-keyboard-symbolic")
-        self.k_preview = KeyboardPreview(self._led_source, height=190)
+        self.k_preview = KeyboardPreview(self._led_source, height=190, ripples=read_ripples)
         body.append(self.k_preview)
         root.append(card)
 
@@ -437,6 +440,8 @@ class MainWindow(Adw.ApplicationWindow):
             box = Gtk.Box(spacing=6)
             if key in MUSIC_EFFECTS:
                 box.append(Gtk.Image.new_from_icon_name("l51-music-symbolic"))
+            elif key in REACTIVE_EFFECTS:
+                box.append(Gtk.Image.new_from_icon_name("l51-keys-symbolic"))
             box.append(Gtk.Label(label=label))
             b.set_child(box)
             if first is None:
@@ -462,7 +467,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.k_speed.connect("value-changed", self._on_speed)
         anim.add(self.k_speed_row)
         self.k_music_hint = _label(
-            "Music effects listen to whatever is playing on your speakers. Nothing is recorded.",
+            "Music effects listen to whatever is playing on your speakers. Key glow reads only where each key "
+            "is on the keyboard, never which key it was. Nothing is recorded.",
             "sub",
             wrap=True,
         )
@@ -538,9 +544,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _apply_effect_ui(self, key: str) -> None:
         music = key in MUSIC_EFFECTS
-        self.k_speed_row.set_title("Beat sensitivity" if music else "Speed")
+        self.k_speed_row.set_title("Beat sensitivity" if music else "Fade speed" if key in REACTIVE_EFFECTS else "Speed")
         self.k_speed_row.set_sensitive(key != "none")
-        self.k_music_hint.set_visible(music)
+        self.k_music_hint.set_visible(music or key in REACTIVE_EFFECTS)
         for row in self.k_color_rows:
             row.set_sensitive(key not in SELF_COLORED)
 
@@ -809,18 +815,26 @@ class MainWindow(Adw.ApplicationWindow):
         top.add(self.hk_enable)
         root.append(top)
 
-        self.hk_group = Adw.PreferencesGroup(title="Shortcuts")
+        self.hk_group = Adw.PreferencesGroup(
+            title="Fn combinations",
+            description="Hold Fn first, then add Alt / Ctrl / Shift if the shortcut uses them, then press the key.",
+        )
         add = Gtk.Button(label="Add shortcut…")
         add.add_css_class("pill")
         add.connect("clicked", self._on_hk_learn)
         self.hk_group.set_header_suffix(add)
         root.append(self.hk_group)
+        self.hk_special = Adw.PreferencesGroup(
+            title="Special keys",
+            description="The laptop's dedicated backlight, touchpad and airplane keys.",
+        )
+        root.append(self.hk_special)
         self._hk_fill()
         return root
 
     def _hk_fill(self) -> None:
-        for row in self._hk_rows.values():
-            self.hk_group.remove(row)
+        for bid, row in list(self._hk_rows.items()):
+            (self.hk_group if bid.startswith("fn+") else self.hk_special).remove(row)
         self._hk_rows.clear()
         table = hotkeys.bindings()
         ids = list(KNOWN_BINDINGS) + [b for b in table if b not in KNOWN_BINDINGS]
@@ -837,7 +851,7 @@ class MainWindow(Adw.ApplicationWindow):
                 rm.set_tooltip_text("Remove shortcut")
                 rm.connect("clicked", self._on_hk_remove, bid)
                 row.add_suffix(rm)
-            self.hk_group.add(row)
+            (self.hk_group if bid.startswith("fn+") else self.hk_special).add(row)
             self._hk_rows[bid] = row
 
     def _on_hk_action(self, row: Adw.ComboRow, _p, bid: str) -> None:
@@ -865,7 +879,7 @@ class MainWindow(Adw.ApplicationWindow):
         hotkeys.request_learn()
         dlg = Adw.AlertDialog(
             heading="Press a shortcut",
-            body="Hold Fn and press the key you want to use, or press one of the laptop's special keys.",
+            body="Hold Fn first, add Alt / Ctrl / Shift if you want them, then press the key. Or press one of the laptop's special keys.",
         )
         dlg.add_response("cancel", "Cancel")
         self._hk_dialog = dlg

@@ -154,9 +154,16 @@ class KeyboardPreview(Gtk.DrawingArea):
 
     ROWS = [14, 14, 13, 12, 9]
 
-    def __init__(self, source: Callable[[], tuple[tuple[int, int, int], float]], height: int = 150) -> None:
+    def __init__(
+        self,
+        source: Callable[[], tuple[tuple[int, int, int], float]],
+        height: int = 150,
+        ripples: Callable[[], list[tuple[float, float, float]]] | None = None,
+    ) -> None:
         super().__init__()
         self.source = source
+        self.ripple_source = ripples
+        self.ripples: list[tuple[float, float, float]] = []
         self.rgb = (255, 255, 255)
         self.level = 1.0
         self.set_content_height(height)
@@ -165,8 +172,9 @@ class KeyboardPreview(Gtk.DrawingArea):
 
     def refresh(self) -> None:
         rgb, level = self.source()
-        if (rgb, level) != (self.rgb, self.level):
-            self.rgb, self.level = rgb, level
+        ripples = self.ripple_source() if self.ripple_source else []
+        if (rgb, level) != (self.rgb, self.level) or ripples or self.ripples:
+            self.rgb, self.level, self.ripples = rgb, level, ripples
             self.queue_draw()
 
     def _draw(self, area, cr, w: int, h: int) -> None:
@@ -196,6 +204,40 @@ class KeyboardPreview(Gtk.DrawingArea):
         cr.set_line_width(1)
         cr.stroke()
 
+        self._draw_keys(cr, w, h, pad, body_w, body_h, r, g, b, lvl)
+        self._draw_ripples(cr, pad, body_w, body_h, r, g, b)
+
+    def _draw_ripples(self, cr, pad, body_w, body_h, r, g, b) -> None:
+        """Radial rings expanding from each recent key press, clipped to the keyboard body."""
+        if not self.ripples:
+            return
+        import cairo
+
+        inner = 12
+        cr.save()
+        _rounded_rect(cr, pad, pad, body_w, body_h, 14)
+        cr.clip()
+        for x, y, age in self.ripples:
+            fade = max(0.0, 1.0 - age / 1.4)
+            if fade <= 0:
+                continue
+            cx = pad + inner + x * (body_w - 2 * inner)
+            cy = pad + inner + y * (body_h - 2 * inner)
+            radius = 14 + age * 300
+            ring = cairo.RadialGradient(cx, cy, max(0.0, radius - 34), cx, cy, radius + 6)
+            ring.add_color_stop_rgba(0.0, r, g, b, 0.0)
+            ring.add_color_stop_rgba(0.75, r, g, b, 0.55 * fade)
+            ring.add_color_stop_rgba(1.0, r, g, b, 0.0)
+            cr.set_source(ring)
+            cr.paint()
+            core = cairo.RadialGradient(cx, cy, 0, cx, cy, radius)
+            core.add_color_stop_rgba(0.0, r, g, b, 0.38 * fade)
+            core.add_color_stop_rgba(1.0, r, g, b, 0.0)
+            cr.set_source(core)
+            cr.paint()
+        cr.restore()
+
+    def _draw_keys(self, cr, w, h, pad, body_w, body_h, r, g, b, lvl) -> None:
         inner = 12
         gap = 4
         rows = len(self.ROWS)
