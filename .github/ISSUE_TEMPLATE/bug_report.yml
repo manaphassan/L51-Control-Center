@@ -1,0 +1,31 @@
+name: Bug report
+description: Something does not work on your Level51 / Clevo laptop
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! Please run `l51cc doctor` and paste the output below; it shows your model, kernel, loaded drivers and
+        every health check without any personal data.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `l51cc doctor`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options: [RPM / COPR, install-drivers.sh + install-app.sh, other]
