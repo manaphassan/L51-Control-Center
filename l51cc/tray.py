@@ -1,7 +1,8 @@
 """System tray front-end (GTK3 + AppIndicator, works on KDE Plasma via StatusNotifierItem).
 
-The tray only shows status and quick actions; the full UI is the separate
-`l51cc window` process (GTK4 + libadwaita).
+The tray shows status and quick actions and runs the background automation (game auto-switch,
+quiet hours, throttle alerts, session statistics). The full UI is the separate `l51cc window`
+process (GTK4 + libadwaita).
 """
 
 from __future__ import annotations
@@ -18,13 +19,16 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("AppIndicator3", "0.1")
 from gi.repository import AppIndicator3, GLib, Gtk  # noqa: E402
 
-from . import control, hotkeys  # noqa: E402
-from .hw import Fans, HardwareError, Keyboard, cpu_package_temp  # noqa: E402
+from . import control, curves, hotkeys, scenes  # noqa: E402
+from .actions import game_mode_on, game_mode_toggle  # noqa: E402
+from .automation import Automation  # noqa: E402
+from .hw import Fans, HardwareError, Keyboard  # noqa: E402
 from .power import PROFILES, Power  # noqa: E402
 
 FAN_PRESETS = [30, 40, 50, 60, 70, 80, 100]
-REFRESH_MS = 2000
+REFRESH_MS = 3000
 ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "icons")
+ICONS = {"normal": "l51cc", "hot": "l51cc-hot", "boost": "l51cc-boost", "game": "l51cc-game"}
 
 
 def _notify(summary: str, body: str = "") -> None:
@@ -39,11 +43,13 @@ class TrayApp:
         self.fans_ok = self.fans.available()
         self.power = Power()
         self.power_ok = self.power.available()
+        self.auto = Automation(notify=_notify)
         self._syncing = False
+        self._icon = "normal"
 
         self.indicator = AppIndicator3.Indicator.new_with_path(
             "l51-control-center",
-            "l51cc",
+            ICONS["normal"],
             AppIndicator3.IndicatorCategory.HARDWARE,
             ICON_DIR,
         )
@@ -62,7 +68,6 @@ class TrayApp:
             control.apply_saved_power(self.power)
         except HardwareError as exc:
             _notify("CPU power", str(exc))
-
         if control.load_config().get("hotkeys_enabled", True):
             hotkeys.ensure_service()
 
@@ -94,6 +99,16 @@ class TrayApp:
         self.menu.append(open_item)
         self.indicator.set_secondary_activate_target(open_item)  # middle-click
 
+        self._build_scene_menu()
+
+        self.boost_item = Gtk.CheckMenuItem(label="Boost (performance + max fans)")
+        self.boost_item.connect("toggled", self._on_boost)
+        self.menu.append(self.boost_item)
+
+        self.game_item = Gtk.CheckMenuItem(label="Game mode (Windows key off)")
+        self.game_item.connect("toggled", self._on_game_mode)
+        self.menu.append(self.game_item)
+
         self.kbd_toggle = Gtk.CheckMenuItem(label="Keyboard light")
         self.kbd_toggle.set_sensitive(self.kbd.available)
         self.kbd_toggle.connect("toggled", self._on_kbd_toggle)
@@ -116,6 +131,9 @@ class TrayApp:
         items: dict = {}
         group = None
         for key, label in entries:
+            if key == "---":
+                sub.append(Gtk.SeparatorMenuItem())
+                continue
             item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
             group = group or item
             item.connect("toggled", handler, key)
@@ -127,6 +145,10 @@ class TrayApp:
         sub.append(hidden)
         items[None] = hidden
         return items
+
+    def _build_scene_menu(self) -> None:
+        entries = [(k, s.get("title", k)) for k, s in scenes.load_scenes().items()]
+        self.scene_items = self._radio_submenu("Scene", entries, self._on_scene)
 
     def _build_power_menu(self) -> None:
         if not self.power_ok:
@@ -140,12 +162,37 @@ class TrayApp:
         if not self.fans_ok:
             self.fan_items = {}
             return
-        entries = [("auto", "Automatic (firmware)")] + [
-            (p, "Max (100%)" if p == 100 else f"{p}%") for p in FAN_PRESETS
-        ]
+        entries = [("auto", "Automatic (firmware)")]
+        entries += [(("curve", n), f"Curve: {n.capitalize()}") for n in curves.PRESETS]
+        entries += [(("curve", "custom"), "Curve: Mine")]
+        entries += [("---", "")]
+        entries += [(p, "Max (100%)" if p == 100 else f"{p}%") for p in FAN_PRESETS]
         self.fan_items = self._radio_submenu("Fan speed", entries, self._on_fan)
 
     # -------------------------------------------------------------- handlers
+    def _on_scene(self, item, key) -> None:
+        if self._syncing or not item.get_active() or key is None:
+            return
+        problems = scenes.apply_scene(key)
+        title = scenes.load_scenes().get(key, {}).get("title", key)
+        _notify(f"{title} scene", problems[0] if problems else "Applied")
+        self._refresh()
+
+    def _on_boost(self, item) -> None:
+        if self._syncing or item.get_active() == scenes.boost_active():
+            return
+        on, problems = scenes.boost_toggle()
+        _notify("Boost on" if on else "Boost off", problems[0] if problems else "")
+        self._refresh()
+
+    def _on_game_mode(self, item) -> None:
+        if self._syncing or item.get_active() == game_mode_on():
+            return
+        game_mode_toggle()
+        if item.get_active() and not hotkeys.service_running():
+            hotkeys.ensure_service()
+        self._refresh()
+
     def _on_kbd_toggle(self, item: Gtk.CheckMenuItem) -> None:
         if self._syncing:
             return
@@ -160,7 +207,7 @@ class TrayApp:
             _notify("Keyboard backlight", str(exc))
 
     def _on_power(self, item: Gtk.RadioMenuItem, key) -> None:
-        if self._syncing or not item.get_active():
+        if self._syncing or not item.get_active() or key is None:
             return
         try:
             control.power_apply(self.power, profile=key)
@@ -169,11 +216,15 @@ class TrayApp:
         self._refresh()
 
     def _on_fan(self, item: Gtk.RadioMenuItem, key) -> None:
-        if self._syncing or not item.get_active():
+        if self._syncing or not item.get_active() or key is None:
             return
         try:
             if key == "auto":
                 control.set_fan_auto(self.fans)
+            elif isinstance(key, tuple):
+                name = key[1]
+                control.set_fan_curve(self.fans, None if name == "custom" else curves.PRESETS[name],
+                                      persist=name == "custom")
             else:
                 control.set_fan_manual(self.fans, key)
         except HardwareError as exc:
@@ -191,21 +242,39 @@ class TrayApp:
         Gtk.main_quit()
 
     # --------------------------------------------------------------- refresh
+    def _fan_menu_key(self, state: dict):
+        if state["mode"] == "auto":
+            return "auto"
+        if state["mode"] == "curve":
+            pts = [tuple(p) for p in state.get("points", [])]
+            for name, preset in curves.PRESETS.items():
+                if pts == [tuple(p) for p in preset]:
+                    return ("curve", name)
+            return ("curve", "custom")
+        return state.get("percent")
+
     def _refresh(self) -> bool:
         self._syncing = True
         try:
-            cpu = cpu_package_temp()
-            self.cpu_item.set_label(f"CPU: {cpu:.0f} °C" if cpu is not None else "CPU: n/a")
+            try:
+                sample = self.auto.tick()
+            except Exception as exc:     # automation must never take the tray down
+                print(f"automation error: {exc}", file=sys.stderr)
+                sample = self.auto.last
+            if sample is not None and sample.temp is not None:
+                extra = "" if sample.level == "ok" else f" · {sample.status}"
+                self.cpu_item.set_label(f"CPU: {sample.temp:.0f} °C{extra}")
+            else:
+                self.cpu_item.set_label("CPU: n/a")
 
             if self.fans_ok:
                 try:
                     infos = self.fans.read()
                     speeds = " / ".join(f"{f.duty_percent}%" for f in infos)
                     state = control.fan_state()
-                    mode = "auto" if state["mode"] == "auto" else f"manual {state['percent']}%"
+                    mode = {"auto": "auto", "curve": "curve"}.get(state["mode"], f"manual {state.get('percent', '')}%")
                     self.fan_item.set_label(f"Fans: {speeds}  ({mode})")
-                    key = "auto" if state["mode"] == "auto" else state["percent"]
-                    item = self.fan_items.get(key) or self.fan_items[None]
+                    item = self.fan_items.get(self._fan_menu_key(state)) or self.fan_items[None]
                     if not item.get_active():
                         item.set_active(True)
                 except HardwareError:
@@ -222,6 +291,21 @@ class TrayApp:
                 except HardwareError:
                     pass
 
+            try:
+                active = scenes.active_scene()
+                item = self.scene_items.get(active) or self.scene_items[None]
+                if not item.get_active():
+                    item.set_active(True)
+            except Exception:
+                pass
+
+            boost = scenes.boost_active()
+            if self.boost_item.get_active() != boost:
+                self.boost_item.set_active(boost)
+            gm = game_mode_on()
+            if self.game_item.get_active() != gm:
+                self.game_item.set_active(gm)
+
             if self.kbd.available:
                 try:
                     on = self.kbd.get_brightness() > 0
@@ -229,6 +313,11 @@ class TrayApp:
                         self.kbd_toggle.set_active(on)
                 except (OSError, ValueError):
                     pass
+
+            icon = self.auto.icon_state()
+            if icon != self._icon:
+                self._icon = icon
+                self.indicator.set_icon_full(ICONS[icon], "L51 Control Center")
         finally:
             self._syncing = False
         return True
