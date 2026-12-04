@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -159,6 +160,63 @@ def turbo_toggle() -> str:
     return f"CPU turbo {'on' if on else 'off'}"
 
 
+def _gdbus(*args: str) -> str:
+    try:
+        return subprocess.run(["gdbus", *args], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _players() -> list[str]:
+    out = _gdbus(
+        "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+        "--method", "org.freedesktop.DBus.ListNames",
+    )
+    return [n for n in re.findall(r"'(org\.mpris\.MediaPlayer2\.[^']+)'", out)]
+
+
+def _player_call(method: str) -> str:
+    players = _players()
+    if not players:
+        return "No media player running"
+    target = players[0]
+    for name in players:   # prefer the one that is playing right now
+        status = _gdbus(
+            "call", "--session", "--dest", name, "--object-path", "/org/mpris/MediaPlayer2",
+            "--method", "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "PlaybackStatus",
+        )
+        if "Playing" in status:
+            target = name
+            break
+    _gdbus(
+        "call", "--session", "--dest", target, "--object-path", "/org/mpris/MediaPlayer2",
+        "--method", f"org.mpris.MediaPlayer2.Player.{method}",
+    )
+    return {"PlayPause": "Play / pause", "Next": "Next track", "Previous": "Previous track"}[method]
+
+
+def media(method: str) -> Callable[[], str]:
+    return lambda: _player_call(method)
+
+
+def _wpctl(*args: str) -> None:
+    if shutil.which("wpctl"):
+        subprocess.run(["wpctl", *args], check=False, timeout=3)
+
+
+def volume(delta: str) -> Callable[[], str]:
+    def run() -> str:
+        _wpctl("set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", delta)
+        return "Volume " + ("up" if delta.endswith("+") else "down")
+
+    return run
+
+
+def mute_toggle() -> str:
+    _wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+    return "Mute toggled"
+
+
 ACTIONS: dict[str, Action] = {}
 
 
@@ -170,6 +228,12 @@ _add("none", "Do nothing (pass through)", lambda: "")
 _add("open_app", "Open L51 Control Center", open_app)
 for _page, _title in (("dashboard", "Dashboard"), ("keyboard", "Keyboard"), ("fans", "Fans"), ("power", "Power")):
     _add(f"open_{_page}", f"Open {_title} page", open_page(_page))
+_add("media_play_pause", "Media: play / pause", media("PlayPause"))
+_add("media_next", "Media: next track", media("Next"))
+_add("media_prev", "Media: previous track", media("Previous"))
+_add("volume_up", "Volume up", volume("5%+"), repeat=True)
+_add("volume_down", "Volume down", volume("5%-"), repeat=True)
+_add("mute", "Mute / unmute", mute_toggle)
 _add("kbd_toggle", "Keyboard light on / off", kbd_toggle)
 _add("kbd_up", "Keyboard brighter", _kbd_step(+1), repeat=True)
 _add("kbd_down", "Keyboard dimmer", _kbd_step(-1), repeat=True)

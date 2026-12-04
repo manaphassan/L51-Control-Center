@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 
 import gi
 
@@ -67,6 +68,16 @@ class TrayApp:
 
         self._refresh()
         GLib.timeout_add(REFRESH_MS, self._refresh)
+        if not (self.kbd.available and self.fans_ok):
+            # Drivers still missing, e.g. right after a kernel update while l51cc-drivers.service
+            # is rebuilding them: restart ourselves as soon as they appear.
+            GLib.timeout_add_seconds(10, self._wait_for_drivers)
+
+    def _wait_for_drivers(self) -> bool:
+        if Keyboard.detect().available and Fans().available():
+            _notify("L51 Control Center", "Drivers are ready")
+            os.execv(sys.executable, [sys.executable, "-m", "l51cc", "tray"])
+        return True
 
     # ------------------------------------------------------------------ menu
     def _build_menu(self) -> None:

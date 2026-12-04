@@ -41,7 +41,11 @@ def make_service(role: str) -> tuple[hotkeys.HotkeyService, hotkeys._Source, lis
     fired: list[str] = []
     grabs: list[bool] = []
     svc = hotkeys.HotkeyService(sources=[], runner=fired.append)
-    svc.table = {"fn+KEY_SPACE": "open_app", "KEY_KBDILLUMTOGGLE": "kbd_toggle"}
+    svc.table = {
+        "fn+alt+KEY_SPACE": "open_app",
+        "fn+KEY_GRAVE": "media_play_pause",
+        "KEY_KBDILLUMTOGGLE": "kbd_toggle",
+    }
     src = hotkeys._Source(hotkeys.SourceSpec("stub", role, "stub vk"), "/dev/null", -1, StubVK())
 
     def fake_grab(s: hotkeys._Source, on: bool) -> None:
@@ -49,8 +53,7 @@ def make_service(role: str) -> tuple[hotkeys.HotkeyService, hotkeys._Source, lis
             grabs.append(on)
             s.grabbed = on
             if not on:
-                s.vk.release_all()
-                s.consumed.clear()
+                hotkeys.HotkeyService._reset_after_grab(s)
 
     svc._grab = fake_grab                       # type: ignore[method-assign]
     svc._any_key_held = lambda s: False         # type: ignore[method-assign]
@@ -74,22 +77,86 @@ def check(label: str, cond: bool, detail: object = "") -> None:
         FAILURES.append(label)
 
 
-def test_fn_space() -> None:
+def press_fn(svc, src) -> None:
+    svc.handle(src, EV_MSC, hotkeys.MSC_SCAN, hotkeys.FN_SCANCODE)
+
+
+def key(svc, src, name: str, value: int) -> None:
+    svc.handle(src, EV_KEY, KEY_CODES[name], value)
+    svc.handle(src, EV_SYN, 0, 0)
+
+
+def test_fn_alt_space() -> None:
     svc, src, fired, grabs = make_service("chord")
-    svc.handle(src, EV_MSC, hotkeys.MSC_SCAN, hotkeys.FN_SCANCODE)       # Fn down
+    press_fn(svc, src)                                                    # Fn down
     check("Fn down grabs the keyboard", src.grabbed and grabs == [True])
+    key(svc, src, "KEY_LEFTALT", 1)
+    check("Alt is held back while Fn is down", src.vk.log == [], src.vk.log)
     press(svc, src, "KEY_SPACE")
-    svc.handle(src, EV_MSC, hotkeys.MSC_SCAN, hotkeys.FN_SCANCODE)       # Fn up
-    check("Fn+Space fires open_app once", fired == ["open_app"], fired)
-    check("Space is not forwarded", src.vk.log == [], src.vk.log)
+    key(svc, src, "KEY_LEFTALT", 0)
+    press_fn(svc, src)                                                    # Fn up
+    check("Fn+Alt+Space fires open_app once", fired == ["open_app"], fired)
+    check("neither Alt nor Space leak to the system", src.vk.log == [], src.vk.log)
     check("keyboard released after Fn up", not src.grabbed and grabs == [True, False], grabs)
+
+
+def test_fn_grave_media() -> None:
+    svc, src, fired, _g = make_service("chord")
+    press_fn(svc, src)
+    press(svc, src, "KEY_GRAVE")
+    press_fn(svc, src)
+    check("Fn+` fires media_play_pause", fired == ["media_play_pause"], fired)
+    check("grave is not typed", src.vk.log == [], src.vk.log)
+
+
+def test_fn_space_without_alt_is_plain() -> None:
+    svc, src, fired, _g = make_service("chord")
+    press_fn(svc, src)
+    press(svc, src, "KEY_SPACE")
+    press_fn(svc, src)
+    sp = KEY_CODES["KEY_SPACE"]
+    check("Fn+Space (no Alt) is not bound", not fired, fired)
+    check("Fn+Space still types a space", src.vk.log == [(sp, 1), (sp, 0)], src.vk.log)
+
+
+def test_alt_tap_replayed() -> None:
+    svc, src, fired, _g = make_service("chord")
+    press_fn(svc, src)
+    key(svc, src, "KEY_LEFTALT", 1)
+    key(svc, src, "KEY_LEFTALT", 0)
+    press_fn(svc, src)
+    alt = KEY_CODES["KEY_LEFTALT"]
+    check("a lone Alt tap is replayed intact", src.vk.log == [(alt, 1), (alt, 0)] and not fired, (src.vk.log, fired))
+
+
+def test_alt_chord_order_preserved() -> None:
+    svc, src, fired, _g = make_service("chord")
+    press_fn(svc, src)
+    key(svc, src, "KEY_LEFTALT", 1)
+    press(svc, src, "KEY_A")                       # Fn+Alt+A is unbound
+    key(svc, src, "KEY_LEFTALT", 0)
+    press_fn(svc, src)
+    alt, a = KEY_CODES["KEY_LEFTALT"], KEY_CODES["KEY_A"]
+    check("unbound Fn+Alt+A forwards Alt down, A, Alt up in order",
+          src.vk.log == [(alt, 1), (a, 1), (a, 0), (alt, 0)] and not fired, (src.vk.log, fired))
+
+
+def test_alt_released_after_fn() -> None:
+    svc, src, fired, _g = make_service("chord")
+    press_fn(svc, src)
+    key(svc, src, "KEY_LEFTALT", 1)
+    press(svc, src, "KEY_SPACE")
+    press_fn(svc, src)                                   # Fn released first
+    key(svc, src, "KEY_LEFTALT", 0)                # real release now reaches the desktop directly
+    check("chord handled when Fn is released before Alt", fired == ["open_app"] and not src.vk.log, (fired, src.vk.log))
+    check("no modifier state left behind", not src.held_mods and not src.pending_mods and not src.swallowed_mods)
 
 
 def test_unbound_chord_forwarded() -> None:
     svc, src, fired, _g = make_service("chord")
-    svc.handle(src, EV_MSC, hotkeys.MSC_SCAN, hotkeys.FN_SCANCODE)
+    press_fn(svc, src)
     press(svc, src, "KEY_A")
-    svc.handle(src, EV_MSC, hotkeys.MSC_SCAN, hotkeys.FN_SCANCODE)
+    press_fn(svc, src)
     a = KEY_CODES["KEY_A"]
     check("unbound Fn+A fires nothing", not fired, fired)
     check("unbound Fn+A is forwarded as down+up", src.vk.log == [(a, 1), (a, 0)], src.vk.log)

@@ -53,10 +53,12 @@ PID_FILE = os.path.join(RUNTIME, "hotkeys.pid")
 LEARN_REQUEST = os.path.join(RUNTIME, "hotkey-learn.request")
 LEARN_RESULT = os.path.join(RUNTIME, "hotkey-learn.result")
 
-# binding id -> action key.  Ids look like "fn+KEY_SPACE" (Fn chord on the main keyboard)
-# or "KEY_KBDILLUMTOGGLE" (a dedicated key on the special-keys device).
+# binding id -> action key.  Ids look like "fn+alt+KEY_SPACE" (Fn chord on the main keyboard,
+# modifiers in the fixed order ctrl, alt, shift, meta) or "KEY_KBDILLUMTOGGLE" (a dedicated key
+# on the special-keys device).
 DEFAULT_BINDINGS = {
-    "fn+KEY_SPACE": "open_app",
+    "fn+alt+KEY_SPACE": "open_app",
+    "fn+KEY_GRAVE": "media_play_pause",
     "KEY_KBDILLUMTOGGLE": "kbd_toggle",
     "KEY_KBDILLUMUP": "kbd_up",
     "KEY_KBDILLUMDOWN": "kbd_down",
@@ -73,13 +75,38 @@ FRIENDLY = {
 }
 
 
+# modifier key codes -> canonical modifier name
+MOD_NAMES = {
+    "KEY_LEFTCTRL": "ctrl", "KEY_RIGHTCTRL": "ctrl",
+    "KEY_LEFTALT": "alt", "KEY_RIGHTALT": "alt",
+    "KEY_LEFTSHIFT": "shift", "KEY_RIGHTSHIFT": "shift",
+    "KEY_LEFTMETA": "meta", "KEY_RIGHTMETA": "meta",
+}
+MOD_ORDER = ("ctrl", "alt", "shift", "meta")
+KEY_LABELS = {
+    "KEY_GRAVE": "` ~", "KEY_SPACE": "Space", "KEY_MINUS": "-", "KEY_EQUAL": "=",
+    "KEY_ESC": "Esc", "KEY_BACKSPACE": "Backspace", "KEY_PAGEUP": "Page Up", "KEY_PAGEDOWN": "Page Down",
+}
+
+
 def friendly_name(binding_id: str) -> str:
     if binding_id in FRIENDLY:
         return FRIENDLY[binding_id]
-    fn = binding_id.startswith("fn+")
-    key = binding_id[3:] if fn else binding_id
-    pretty = key.removeprefix("KEY_").replace("_", " ").title()
-    return f"Fn + {pretty}" if fn else f"{pretty} key"
+    parts = binding_id.split("+")
+    key = parts[-1]
+    pretty = KEY_LABELS.get(key) or key.removeprefix("KEY_").replace("_", " ").title()
+    if key.startswith("KEY_F") and key[5:].isdigit():
+        pretty = key[4:]
+    if parts[0] == "fn":
+        mods = [m.capitalize() for m in parts[1:-1]]
+        return " + ".join(["Fn", *mods, pretty])
+    return f"{pretty} key"
+
+
+def chord_id(mods, key_name: str) -> str:
+    """Canonical binding id for an Fn chord: fn+<mods in fixed order>+<key>."""
+    ordered = [m for m in MOD_ORDER if m in set(mods)]
+    return "+".join(["fn", *ordered, key_name])
 
 
 def bindings() -> dict[str, str]:
@@ -195,6 +222,9 @@ class _Source:
     dirty: bool = False
     fn_down: bool = False
     fn_since: float = 0.0
+    held_mods: dict = field(default_factory=dict)   # code -> modifier name, currently held
+    pending_mods: list = field(default_factory=list)  # held but not forwarded yet
+    swallowed_mods: set = field(default_factory=set)  # part of a handled chord: drop their release
 
 
 class HotkeyService:
@@ -247,8 +277,15 @@ class HotkeyService:
             return
         src.grabbed = on
         if not on:
-            src.vk.release_all()   # never leave a forwarded key stuck down
-            src.consumed.clear()
+            self._reset_after_grab(src)
+
+    @staticmethod
+    def _reset_after_grab(src: _Source) -> None:
+        src.vk.release_all()   # never leave a forwarded key stuck down
+        src.consumed.clear()
+        src.held_mods.clear()
+        src.pending_mods.clear()
+        src.swallowed_mods.clear()
 
     def _any_key_held(self, src: _Source) -> bool:
         try:
@@ -321,19 +358,53 @@ class HotkeyService:
         name = KEY_NAMES.get(code)
         if not name:
             return None
-        ids = [f"fn+{name}", name] if src.spec.role == "chord" else [name]
-        for bid in ids:
-            action = self.table.get(bid)
-            if action and action != "none":
-                return bid, action
+        bid = chord_id(src.held_mods.values(), name) if src.spec.role == "chord" else name
+        action = self.table.get(bid)
+        if action and action != "none":
+            return bid, action
         return None
+
+    def _flush_pending(self, src: _Source) -> None:
+        for mod_code in src.pending_mods:
+            src.vk.key(mod_code, 1)
+        if src.pending_mods:
+            src.dirty = True
+        src.pending_mods.clear()
+
+    def _modifier(self, src: _Source, code: int, name: str, value: int) -> None:
+        """Modifiers are held back while Fn is down so a chord like Fn+Alt+Space never shows the
+        application a lone Alt (which would open menus or KRunner)."""
+        if value == 1:
+            src.held_mods[code] = name
+            src.pending_mods.append(code)
+        elif value == 0:
+            src.held_mods.pop(code, None)
+            if code in src.swallowed_mods:
+                src.swallowed_mods.discard(code)             # part of a handled chord
+            elif code in src.pending_mods:                   # plain tap: replay it
+                src.pending_mods.remove(code)
+                src.vk.key(code, 1)
+                src.vk.key(code, 0)
+                src.dirty = True
+            else:
+                src.vk.key(code, 0)
+                src.dirty = True
+        elif code not in src.pending_mods and code not in src.swallowed_mods:
+            src.vk.key(code, 2)
+            src.dirty = True
 
     def _key(self, src: _Source, code: int, value: int) -> None:
         name = KEY_NAMES.get(code, str(code))
+        mod = MOD_NAMES.get(name) if src.spec.role == "chord" else None
+        if mod:
+            self._modifier(src, code, mod, value)
+            return
         if os.path.exists(LEARN_REQUEST) and value == 1:
-            bid = f"fn+{name}" if src.spec.role == "chord" else name
+            bid = chord_id(src.held_mods.values(), name) if src.spec.role == "chord" else name
             self._finish_learn(bid)
             src.consumed.add(code)
+            src.swallowed_mods.update(src.pending_mods)
+            src.pending_mods.clear()
             return
         if code in src.consumed:
             if value == 0:
@@ -346,9 +417,12 @@ class HotkeyService:
         hit = self._lookup(src, code)
         if hit:
             src.consumed.add(code)
+            src.swallowed_mods.update(src.pending_mods)
+            src.pending_mods.clear()
             if value == 1:
                 self.runner(hit[1])
             return
+        self._flush_pending(src)
         src.vk.key(code, value)
         src.dirty = True
 
