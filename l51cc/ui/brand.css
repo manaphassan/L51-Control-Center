@@ -1,0 +1,4 @@
+/* Signature accent. Loaded unless "Use system accent colour" is on. */
+@define-color accent_bg_color #7c5cff;
+@define-color accent_color #a28fff;
+@define-color accent_fg_color #ffffff;
