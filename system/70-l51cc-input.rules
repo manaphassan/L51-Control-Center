@@ -1,0 +1,4 @@
+# L51 Control Center: let the logged-in user read the Huion Keydial K20 pad (dial service).
+# This file must sort before 73-seat-late.rules, which is where systemd turns the "uaccess" tag into a
+# per-user ACL; a later file adds the tag but never gets the ACL.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="HUION Huion Keydial_K20", TAG+="uaccess"
