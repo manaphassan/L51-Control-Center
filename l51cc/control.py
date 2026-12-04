@@ -141,6 +141,22 @@ def stop_animation() -> None:
         time.sleep(0.02)
 
 
+def power_apply(power, profile: str | None = None, persist: bool = True, **settings):
+    """Apply a CPU power profile or individual settings, and remember them."""
+    state = power.apply_profile(profile) if profile else power.apply(**settings)
+    if persist:
+        save_config(
+            power={"pl1": state.pl1, "pl2": state.pl2, "turbo": state.turbo, "epp": state.epp}
+        )
+    return state
+
+
+def apply_saved_power(power) -> None:
+    saved = load_config().get("power")
+    if saved and power.available() and power.writable():
+        power.apply(**saved)
+
+
 def apply_saved_keyboard(kbd: Keyboard) -> None:
     if kbd.available and load_config():
         kbd_apply(kbd, persist=False)
@@ -228,6 +244,22 @@ def _ensure_process(pidfile: str, subcommand: str) -> None:
     env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
     subprocess.Popen(
         [sys.executable, "-m", "l51cc", subcommand],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def launch_window(page: str | None = None) -> None:
+    """Open (or raise) the control center window as its own process."""
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    cmd = [sys.executable, "-m", "l51cc", "window"] + (["--page", page] if page else [])
+    subprocess.Popen(
+        cmd,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,

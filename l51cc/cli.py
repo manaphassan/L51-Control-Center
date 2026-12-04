@@ -97,6 +97,79 @@ def _fan(args) -> int:
     return 0
 
 
+def _power(args) -> int:
+    from .power import EPP_CHOICES, EPP_LABELS, PROFILES, Power
+
+    power = Power()
+    if not power.available():
+        print("error: CPU power controls not available on this machine", file=sys.stderr)
+        return 1
+    settings = {}
+    if args.pl1 is not None:
+        settings["pl1"] = args.pl1
+    if args.pl2 is not None:
+        settings["pl2"] = args.pl2
+    if args.turbo is not None:
+        settings["turbo"] = args.turbo == "on"
+    if args.epp is not None:
+        if args.epp not in EPP_CHOICES:
+            raise ValueError(f"epp must be one of {', '.join(EPP_CHOICES)}")
+        settings["epp"] = args.epp
+    if args.profile and settings:
+        raise ValueError("use either a profile or individual settings, not both")
+    if args.profile:
+        if args.profile not in PROFILES:
+            raise ValueError(f"unknown profile {args.profile!r} (choose from {', '.join(PROFILES)})")
+        control.power_apply(power, profile=args.profile)
+    elif settings:
+        control.power_apply(power, **settings)
+    st = power.read()
+    name = Power.matching_profile(st)
+    print(f"profile : {PROFILES[name][0] if name else 'Custom'}")
+    print(f"limits  : {st.pl1} W sustained / {st.pl2} W burst (max PL1 {st.pl1_max} W)")
+    print(f"turbo   : {'on' if st.turbo else 'off'}")
+    print(f"energy  : {EPP_LABELS.get(st.epp, st.epp)}")
+    if not power.writable():
+        print("note    : read-only. Run install-drivers.sh once to allow changes without root.")
+    return 0
+
+
+def _keys(args) -> int:
+    from . import hotkeys
+    from .actions import ACTIONS
+
+    if args.listen:
+        return hotkeys.listen()
+    if args.list:
+        table = hotkeys.bindings()
+        for bid, action in sorted(table.items()):
+            label = ACTIONS[action].label if action in ACTIONS else f"(unknown action {action})"
+            print(f"{hotkeys.friendly_name(bid):28s} {bid:28s} -> {label}")
+        return 0
+    if args.actions:
+        for key, act in ACTIONS.items():
+            print(f"{key:18s} {act.label}")
+        return 0
+    if args.bind:
+        bid, action = args.bind
+        if action not in ACTIONS:
+            raise ValueError(f"unknown action {action!r}; see: l51cc keys --actions")
+        hotkeys.set_binding(bid, action)
+        print(f"bound {bid} -> {action}")
+        return 0
+    if args.unbind:
+        hotkeys.set_binding(args.unbind, "none")
+        print(f"{args.unbind} now passes through unchanged")
+        return 0
+    return hotkeys.HotkeyService().run()
+
+
+def _window(args) -> int:
+    from .ui.app import run
+
+    return run(args.page)
+
+
 def _tray(_args) -> int:
     from .tray import run
 
@@ -120,6 +193,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("speed", nargs="?", help=f"auto | {FAN_MIN_PERCENT}..100 (percent)")
     p.set_defaults(func=_fan)
 
+    p = sub.add_parser("power", help="CPU power profile and limits")
+    p.add_argument("profile", nargs="?", help="quiet | balanced | performance")
+    p.add_argument("--pl1", type=int, help="sustained limit in watts")
+    p.add_argument("--pl2", type=int, help="burst limit in watts")
+    p.add_argument("--turbo", choices=["on", "off"])
+    p.add_argument("--epp", help="performance | balance_performance | balance_power | power")
+    p.set_defaults(func=_power)
+
+    p = sub.add_parser("keys", help="hotkey service (Fn chords and special keys)")
+    p.add_argument("--listen", action="store_true", help="print raw key events (debugging)")
+    p.add_argument("--list", action="store_true", help="show current key bindings")
+    p.add_argument("--actions", action="store_true", help="list available actions")
+    p.add_argument("--bind", nargs=2, metavar=("KEY", "ACTION"), help='e.g. fn+KEY_SPACE open_app')
+    p.add_argument("--unbind", metavar="KEY", help="make a key pass through unchanged")
+    p.set_defaults(func=_keys)
+
+    p = sub.add_parser("window", help="open the control center window")
+    p.add_argument("--page", choices=["dashboard", "keyboard", "fans", "power", "hotkeys"], help="page to show")
+    p.set_defaults(func=_window)
     sub.add_parser("tray", help="run the system tray app").set_defaults(func=_tray)
     sub.add_parser("guard", help=argparse.SUPPRESS).set_defaults(func=lambda _a: control.run_guard())
     sub.add_parser("anim", help=argparse.SUPPRESS).set_defaults(
