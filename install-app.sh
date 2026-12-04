@@ -29,7 +29,7 @@ Exec=$BIN/l51cc window
 Icon=l51cc
 Terminal=false
 Categories=System;Settings;HardwareSettings;
-Keywords=keyboard;rgb;fan;power;level51;clevo;
+Keywords=keyboard;rgb;fan;power;level51;clevo;huion;keydial;tablet;
 StartupNotify=true
 EOF
 

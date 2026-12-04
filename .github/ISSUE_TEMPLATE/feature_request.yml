@@ -1,0 +1,17 @@
+name: Feature request or new device
+description: Suggest a feature, or report a laptop / Huion device that almost works
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: Describe the problem first, then the idea.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware (for a new laptop or device)
+      description: Laptop model, or the output of `lsusb | grep -i huion` for a Huion device. `l51cc doctor` helps for laptops.
+      render: text

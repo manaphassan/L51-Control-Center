@@ -1,0 +1,2 @@
+# Rebuild the Clevo kernel drivers automatically after kernel updates.
+enable l51cc-drivers.service

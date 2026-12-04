@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Tests (Python)
+    runs-on: ubuntu-latest
+    env:
+      XDG_RUNTIME_DIR: /tmp/xdg-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare runtime dir
+        run: mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+      - name: Byte-compile everything
+        run: python -m compileall -q l51cc tests
+      - name: Shell syntax
+        run: |
+          for f in install-app.sh install-drivers.sh system/l51cc-build-drivers.sh packaging/build-rpm.sh; do
+            bash -n "$f"
+          done
+      - name: udev rules
+        run: udevadm verify system/*.rules
+      - name: Command line starts without hardware
+        env:
+          XDG_CONFIG_HOME: /tmp/xdg-config
+        run: |
+          python -m l51cc --version
+          python -m l51cc dial --status
+          python -m l51cc keys --actions > /dev/null
+          python -m l51cc doctor
+      - name: Hotkey service logic
+        run: python tests/test_hotkeys.py
+      - name: Key glow and key positions
+        run: python tests/test_effects.py
+      - name: Curves, telemetry, game detection, game mode
+        run: python tests/test_core.py
+
+  rpm:
+    name: Build RPM (Fedora)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install build tools
+        run: >
+          dnf -y install git-core tar gzip curl rpm-build desktop-file-utils python3-devel
+          systemd-rpm-macros
+      - uses: actions/checkout@v4
+      - name: Build source and binary RPMs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/build-rpm.sh --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: dist/*.rpm

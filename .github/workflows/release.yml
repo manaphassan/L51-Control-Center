@@ -1,0 +1,61 @@
+name: Release
+
+# Publishes a GitHub release (tag + changelog + RPMs + source archive) whenever the VERSION file
+# changes on main. To release: bump VERSION, packaging/l51-control-center.spec (Version) and
+# CHANGELOG.md, then push.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install build tools
+        run: >
+          dnf -y install git-core tar gzip curl rpm-build desktop-file-utils python3-devel
+          systemd-rpm-macros
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: v
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Build RPMs
+        run: packaging/build-rpm.sh --outdir dist
+      - name: Source archive
+        run: >
+          git archive --format=tar.gz
+          --prefix="l51-control-center-${{ steps.v.outputs.version }}/"
+          -o "dist/l51-control-center-${{ steps.v.outputs.version }}.tar.gz" HEAD
+      - name: Release notes
+        run: |
+          awk -v v="${{ steps.v.outputs.version }}" '
+            $0 == "## " v { found = 1; next }
+            /^## / && found { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "### Install"
+            echo
+            echo '```sh'
+            echo 'sudo dnf copr enable manaphassan/l51-control-center   # once the COPR repo exists'
+            echo 'sudo dnf install l51-control-center'
+            echo '# or: sudo dnf install ./l51-control-center-*.noarch.rpm   (attached below)'
+            echo '```'
+          } >> notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: L51 Control Center ${{ steps.v.outputs.version }}
+          body_path: notes.md
+          files: dist/*

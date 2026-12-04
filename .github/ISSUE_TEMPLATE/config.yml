@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/manaphassan/L51-Control-Center#readme
+    about: The README and docs/huion-keydial.md cover setup and troubleshooting.

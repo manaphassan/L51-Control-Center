@@ -30,10 +30,11 @@ install_as_root() {
        --exclude='*.mod' --exclude='*.mod.c' --exclude=modules.order --exclude=Module.symvers -cf - .) | tar -xf - -C "$SHARE"
 
   install -m 644 "$HERE/system/90-l51cc.rules"       /etc/udev/rules.d/90-l51cc.rules
+  install -m 644 "$HERE/system/70-l51cc-input.rules" /etc/udev/rules.d/70-l51cc-input.rules
   install -m 644 "$HERE/system/l51cc-modules.conf"   /etc/modules-load.d/l51cc.conf
   install -m 644 "$HERE/system/l51cc-tmpfiles.conf"  /etc/tmpfiles.d/l51cc.conf
   install -m 644 "$HERE/system/l51cc-drivers.service" "$UNIT"
-  command -v restorecon >/dev/null && restorecon -R "$LIBEXEC" "$SHARE" "$UNIT" /etc/udev/rules.d/90-l51cc.rules \
+  command -v restorecon >/dev/null && restorecon -R "$LIBEXEC" "$SHARE" "$UNIT" /etc/udev/rules.d/90-l51cc.rules /etc/udev/rules.d/70-l51cc-input.rules \
       /etc/modules-load.d/l51cc.conf /etc/tmpfiles.d/l51cc.conf 2>/dev/null || true
 
   systemd-tmpfiles --create /etc/tmpfiles.d/l51cc.conf || echo "warning: systemd-tmpfiles failed" >&2
@@ -51,7 +52,7 @@ install_as_root() {
 
 uninstall_as_root() {
   systemctl disable --now l51cc-drivers.service 2>/dev/null || true
-  rm -f "$UNIT" "$LIBEXEC" /etc/udev/rules.d/90-l51cc.rules /etc/modules-load.d/l51cc.conf /etc/tmpfiles.d/l51cc.conf
+  rm -f "$UNIT" "$LIBEXEC" /etc/udev/rules.d/90-l51cc.rules /etc/udev/rules.d/70-l51cc-input.rules /etc/modules-load.d/l51cc.conf /etc/tmpfiles.d/l51cc.conf
   rm -rf /usr/local/share/l51cc /lib/modules/*/extra/l51cc
   depmod -a || true
   systemctl daemon-reload
