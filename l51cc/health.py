@@ -313,6 +313,11 @@ def run_fix(fix_id: str) -> str:
     try:
         if fix_id == FIX_INSTALLER:
             path = installer_path()
+            packaged = "/usr/libexec/l51cc-build-drivers"
+            if not path and os.access(packaged, os.X_OK):
+                # RPM install: the permissions and the service are already packaged; (re)build the modules.
+                _spawn(["pkexec", packaged], dict(os.environ))
+                return "Building the drivers. Enter your password when asked."
             if not path:
                 return "Could not find install-drivers.sh"
             env = dict(os.environ)
