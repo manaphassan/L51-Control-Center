@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2f4a"/><stop offset="1" stop-color="#12141f"/></linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff3d81"/><stop offset=".5" stop-color="#7c5cff"/><stop offset="1" stop-color="#19d3ff"/></linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)"/>
+  <g fill="#ffffff" fill-opacity=".14">
+    <rect x="22" y="30" width="14" height="12" rx="3"/><rect x="40" y="30" width="14" height="12" rx="3"/><rect x="58" y="30" width="14" height="12" rx="3"/><rect x="76" y="30" width="14" height="12" rx="3"/><rect x="94" y="30" width="12" height="12" rx="3"/>
+  </g>
+  <text x="64" y="86" text-anchor="middle" font-family="Cantarell, Noto Sans, sans-serif" font-weight="800" font-size="40" fill="#ffffff">L51</text>
+  <rect x="22" y="98" width="84" height="8" rx="4" fill="url(#glow)"/>
+</svg>

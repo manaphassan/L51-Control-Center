@@ -1,0 +1,103 @@
+/* L51 Control Center */
+
+.stat-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+}
+.card-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  opacity: 0.6;
+}
+.big-number {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -1px;
+}
+.big-unit {
+  font-size: 16px;
+  font-weight: 700;
+  opacity: 0.55;
+  margin-bottom: 8px;
+  margin-left: 2px;
+}
+.sub {
+  font-size: 12px;
+  opacity: 0.65;
+}
+.section-title {
+  font-size: 20px;
+  font-weight: 800;
+}
+.hero-title {
+  font-size: 24px;
+  font-weight: 800;
+}
+
+/* pill shaped option buttons */
+.chip {
+  border-radius: 999px;
+  padding: 5px 16px;
+  min-height: 0;
+  font-weight: 600;
+}
+.chip:checked {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+/* large selectable profile tiles */
+.profile-card {
+  border-radius: 18px;
+  padding: 16px 18px;
+  min-height: 0;
+}
+.profile-card:checked {
+  background: alpha(@accent_bg_color, 0.2);
+  box-shadow: inset 0 0 0 2px @accent_bg_color;
+}
+.profile-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+/* sliders */
+scale.hue trough {
+  background-image: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  min-height: 12px;
+  border-radius: 6px;
+}
+scale.hue trough highlight,
+scale.sat trough highlight,
+scale.val trough highlight {
+  background: none;
+  border: none;
+}
+scale.val trough {
+  background-image: linear-gradient(to right, #1b1b22, #ffffff);
+  min-height: 12px;
+  border-radius: 6px;
+}
+scale.sat trough {
+  min-height: 12px;
+  border-radius: 6px;
+}
+
+.sidebar-list row {
+  border-radius: 10px;
+  margin: 2px 8px;
+  padding: 6px 4px;
+}
+.status-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 99px;
+  background: @success_color;
+}
+.status-dot.warn {
+  background: @warning_color;
+}
+.status-dot.bad {
+  background: @error_color;
+}
