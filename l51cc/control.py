@@ -1,0 +1,293 @@
+"""Shared logic: saved settings, fan state and the thermal safety guard."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from .hw import FAN_MIN_PERCENT, Fans, HardwareError, Keyboard, cpu_package_temp
+
+# If any temperature reaches this while the fans are pinned manually, the guard
+# hands control back to the firmware.
+GUARD_TEMP_C = 85
+GUARD_INTERVAL_S = 2
+
+_CONFIG_DIR = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "l51cc"
+)
+_CONFIG_FILE = os.path.join(_CONFIG_DIR, "config.json")
+
+_RUNTIME_DIR = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", f"/tmp/l51cc-{os.getuid()}"), "l51cc"
+)
+_FAN_STATE = os.path.join(_RUNTIME_DIR, "fan.json")
+_GUARD_PID = os.path.join(_RUNTIME_DIR, "guard.pid")
+ANIM_STATE = os.path.join(_RUNTIME_DIR, "anim.json")
+ANIM_PID = os.path.join(_RUNTIME_DIR, "anim.pid")
+
+
+# --------------------------------------------------------------------------- #
+# Saved settings (keyboard only: fans always start in auto for safety)
+# --------------------------------------------------------------------------- #
+def load_config() -> dict:
+    try:
+        with open(_CONFIG_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(**updates) -> None:
+    cfg = load_config()
+    cfg.update(updates)
+    os.makedirs(_CONFIG_DIR, exist_ok=True)
+    with open(_CONFIG_FILE, "w") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def kbd_state(kbd: Keyboard) -> dict:
+    """Saved keyboard settings with defaults filled in."""
+    cfg = load_config()
+    return {
+        "brightness": int(cfg.get("kbd_brightness", kbd.max_brightness)),
+        "color": list(cfg.get("kbd_color", [255, 255, 255])),
+        "effect": cfg.get("kbd_effect", "none"),
+        "speed": int(cfg.get("kbd_speed", 50)),
+    }
+
+
+def kbd_apply(
+    kbd: Keyboard,
+    brightness: int | None = None,
+    color: tuple[int, int, int] | list[int] | None = None,
+    effect: str | None = None,
+    speed: int | None = None,
+    persist: bool = True,
+) -> dict:
+    """Single entry point for keyboard changes (static colour or animation).
+
+    With effect "none" the LED is written directly; otherwise the parameters are
+    handed to the background animation process, which picks them up live.
+    """
+    if not kbd.available:
+        raise HardwareError("no keyboard backlight found (are the drivers loaded?)")
+    # Only touch the LED for the values that were actually given (each write is
+    # an ~12 ms ACPI call); a bare apply or an effect change rewrites everything.
+    full = effect is not None or (brightness is None and color is None)
+    state = kbd_state(kbd)
+    for key, value in (
+        ("brightness", brightness),
+        ("color", list(color) if color is not None else None),
+        ("effect", effect),
+        ("speed", speed),
+    ):
+        if value is not None:
+            state[key] = value
+    state["brightness"] = max(0, min(kbd.max_brightness, int(state["brightness"])))
+    state["speed"] = max(1, min(100, int(state["speed"])))
+
+    if persist:
+        save_config(
+            kbd_brightness=state["brightness"],
+            kbd_color=state["color"],
+            kbd_effect=state["effect"],
+            kbd_speed=state["speed"],
+        )
+
+    if state["effect"] == "none":
+        stop_animation()
+        if kbd.supports_color and (full or color is not None):
+            kbd.set_color(tuple(state["color"]))
+        if full or brightness is not None:
+            kbd.set_brightness(state["brightness"])
+    else:
+        os.makedirs(_RUNTIME_DIR, exist_ok=True)
+        tmp = ANIM_STATE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f)
+        os.replace(tmp, ANIM_STATE)
+        _ensure_process(ANIM_PID, "anim")
+    return state
+
+
+def read_anim_state() -> dict | None:
+    try:
+        with open(ANIM_STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def stop_animation() -> None:
+    """Stop the animation process (if any) and wait until it is gone."""
+    pid = _pid_from(ANIM_PID)
+    try:
+        os.remove(ANIM_STATE)
+    except FileNotFoundError:
+        pass
+    if pid is None:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline and _pid_running(ANIM_PID):
+        time.sleep(0.02)
+
+
+def apply_saved_keyboard(kbd: Keyboard) -> None:
+    if kbd.available and load_config():
+        kbd_apply(kbd, persist=False)
+
+
+# --------------------------------------------------------------------------- #
+# Fan state + guard
+# --------------------------------------------------------------------------- #
+def fan_state() -> dict:
+    """Return {"mode": "auto"} or {"mode": "manual", "percent": N}."""
+    try:
+        with open(_FAN_STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"mode": "auto"}
+
+
+def _write_fan_state(state: dict | None) -> None:
+    os.makedirs(_RUNTIME_DIR, exist_ok=True)
+    if state is None:
+        try:
+            os.remove(_FAN_STATE)
+        except FileNotFoundError:
+            pass
+        return
+    with open(_FAN_STATE, "w") as f:
+        json.dump(state, f)
+
+
+def max_temperature(fans: Fans) -> float:
+    temps = []
+    cpu = cpu_package_temp()
+    if cpu is not None:
+        temps.append(cpu)
+    try:
+        temps.extend(f.temp_c for f in fans.read() if f.temp_c)
+    except HardwareError:
+        pass
+    return max(temps) if temps else 0.0
+
+
+def set_fan_manual(fans: Fans, percent: int) -> None:
+    percent = max(FAN_MIN_PERCENT, min(100, int(percent)))
+    if max_temperature(fans) >= GUARD_TEMP_C:
+        raise HardwareError(
+            f"refusing manual fan speed: system is already at {GUARD_TEMP_C} C or hotter"
+        )
+    fans.set_percent(percent)
+    _write_fan_state({"mode": "manual", "percent": percent})
+    _ensure_guard()
+
+
+def set_fan_auto(fans: Fans) -> None:
+    fans.set_auto()
+    _write_fan_state(None)
+
+
+def _pid_from(pidfile: str) -> int | None:
+    try:
+        with open(pidfile) as f:
+            pid = int(f.read())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return pid if b"l51cc" in f.read() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_running(pidfile: str) -> bool:
+    return _pid_from(pidfile) is not None
+
+
+def _guard_running() -> bool:
+    return _pid_running(_GUARD_PID)
+
+
+def _ensure_guard() -> None:
+    _ensure_process(_GUARD_PID, "guard")
+
+
+def _ensure_process(pidfile: str, subcommand: str) -> None:
+    if _pid_running(pidfile):
+        return
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.Popen(
+        [sys.executable, "-m", "l51cc", subcommand],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def _notify(summary: str, body: str) -> None:
+    if shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "-u", "critical", "-i", "dialog-warning", summary, body],
+            check=False,
+        )
+
+
+def run_guard() -> int:
+    """Background watchdog: runs only while the fans are in manual mode."""
+    os.makedirs(_RUNTIME_DIR, exist_ok=True)
+    if _guard_running():
+        return 0
+    with open(_GUARD_PID, "w") as f:
+        f.write(str(os.getpid()))
+
+    fans = Fans()
+
+    def restore_and_exit(*_):
+        try:
+            set_fan_auto(fans)
+        finally:
+            sys.exit(0)
+
+    # Logging out / killing the guard must never leave fans pinned.
+    signal.signal(signal.SIGTERM, restore_and_exit)
+    signal.signal(signal.SIGINT, restore_and_exit)
+    signal.signal(signal.SIGHUP, restore_and_exit)
+
+    failures = 0
+    try:
+        while fan_state().get("mode") == "manual":
+            try:
+                temp = max_temperature(fans)
+                failures = 0
+            except Exception:
+                failures += 1
+                if failures >= 3:
+                    break
+                time.sleep(GUARD_INTERVAL_S)
+                continue
+            if temp >= GUARD_TEMP_C:
+                set_fan_auto(fans)
+                _notify(
+                    "Fans returned to automatic",
+                    f"Temperature reached {temp:.0f} C while fans were set manually.",
+                )
+                break
+            time.sleep(GUARD_INTERVAL_S)
+    finally:
+        try:
+            os.remove(_GUARD_PID)
+        except OSError:
+            pass
+    return 0
