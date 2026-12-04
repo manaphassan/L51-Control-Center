@@ -2,8 +2,12 @@
 
 Tray app + CLI for the **Level51 NH50_70RH** (Clevo NH50/NH70) laptop on Linux:
 
-* keyboard backlight: brightness, colour, animations and **music-reactive lighting**
-* fan speed with a thermal safety guard
+* **scenes**: Gaming / Work / Night / Stream (or your own) switch lighting, fans and CPU power in one click
+* **Boost** (Fn+B): performance power and maximum fans, press again to undo
+* **game auto-switch**: detects Steam / Lutris / Gamescope games, applies a scene, restores your settings when the game closes
+* keyboard backlight: brightness, colour, animations, **key-press glow** and **music-reactive lighting**
+* fans: auto, fixed speed or a **draggable temperature curve**, all behind a thermal safety guard
+* **throttle awareness**: the dashboard says *why* performance is limited (power limit, thermal, firmware)
 * CPU power: Quiet / Balanced / Performance profiles, power limits (PL1/PL2), turbo and energy preference
 * **hotkeys**: Fn+Alt+Space opens the app, and every Fn chord (Fn+F1..F12, Fn+`, ...) or special key can be bound to an action
 * **automatic driver rebuilds**: a systemd service rebuilds and signs the kernel modules after every kernel update
@@ -35,16 +39,41 @@ when they appear and restarts itself. `bash install-drivers.sh --uninstall` remo
 
 ## Window and tray
 
-`l51cc window` opens the control center (sidebar: Dashboard, Keyboard, Fans, Power, Hotkeys; shortcuts `Alt+1..5`):
+`l51cc window` opens the control center (sidebar: Dashboard, Scenes, Keyboard, Fans, Power, Hotkeys, Health; shortcuts `Alt+1..7`):
 
-* **Dashboard**: live CPU temperature, fan speed and CPU load with history charts, a live keyboard preview and quick power profiles.
-* **Keyboard**: live preview that mirrors the real LEDs, brightness / hue / saturation sliders, colour presets, animation chips and speed or beat sensitivity.
-* **Fans**: gauges for both fans and the CPU, Auto / Manual toggle, speed slider and presets.
+* **Dashboard**: status chip (*Running free* / *Power-limited at 45 W* / *Throttled by firmware* / *Thermal throttling*), scene tiles,
+  Boost button, Game mode switch, live CPU temperature / fans / load / watts with history, keyboard preview, CPU power, and
+  this session's peak temperature, average fan, throttle events and power-limited minutes.
+* **Scenes**: apply, rename, delete or *Save current as scene…*; game auto-switch, quiet hours, MangoHud overlay preset.
+* **Keyboard**: live preview that mirrors the real LEDs (with radial key ripples), *Light* tab (brightness / hue / saturation /
+  presets) and *Animation* tab with animated thumbnails of every effect.
+* **Fans**: gauges for both fans and the CPU, Auto / Manual / **Curve** modes, speed slider, presets, and a draggable curve editor.
 * **Power**: profile tiles plus PL1, PL2, turbo and energy-preference controls.
 * **Hotkeys**: bind keys to actions, with "Add shortcut…" to capture a new key.
+* **Health**: green/amber/red checks for drivers, permissions, services and the tray, each with a one-click fix.
 
-The tray icon (`l51cc tray`) shows CPU temperature and fan speeds and offers quick actions: keyboard on/off, CPU power
-profile, fan preset. Middle-click opens the window. CPU power settings are saved and re-applied by the tray at login.
+The menu (top left) has *Reduce motion*, *Use system accent colour* (the app ships its own violet accent), the welcome tour and About.
+
+The tray icon (`l51cc tray`) shows CPU temperature and status and offers: scenes, Boost, Game mode, keyboard light, CPU power,
+fan mode (auto, curves, fixed speeds). Its icon gets a coloured dot: red when hot/throttling, amber in Boost, green during a game.
+Middle-click opens the window. The tray also runs the automation below.
+
+## Scenes, Boost, game mode and automation
+
+* **Scene** = keyboard (effect, colour, brightness, speed) + fans (auto / manual / curve) + CPU power (profile or custom limits).
+  Built-ins: Gaming (key glow, gaming curve, Performance), Work (white, auto fans, Balanced), Night (lights off, quiet curve,
+  Quiet), Stream (music lighting, balanced curve, Balanced). `l51cc scene` lists them, `l51cc scene gaming` applies one.
+* **Boost** (`Fn+B`, `l51cc boost on|off`): Performance profile + fans at 100 %. It remembers what you had and restores it.
+* **Game mode** (`Fn+G`): turns the Windows key off. While it is on, the hotkey service keeps the keyboard grabbed and re-injects
+  every key except Meta. Keyboard LEDs (Caps Lock) cannot be updated during game mode because the device is read-only for your user.
+* **Game auto-switch**: every 3 s the tray looks for a Steam (`steamapps/common/...`), Lutris or Gamescope process. A game that
+  stays up for two polls applies the chosen scene; three polls after it closes your previous settings are restored.
+  Boost always wins. Nothing is written to your saved settings, so a reboot returns you to your own setup.
+* **Quiet hours**: optionally switch to a scene (default Night) between two times; restored afterwards. A running game wins.
+* **Throttle alerts**: a notification when the CPU is thermally throttling (at most every 5 minutes).
+
+Fan curves (`l51cc fan curve [quiet|balanced|gaming]`) run in the same guard process as manual speeds: fans speed up at once when
+it gets hot and slow down at most 5 % per 2 s, never below 30 %, and go back to Auto at 85 °C.
 
 ## Hotkeys
 
@@ -60,6 +89,9 @@ service owns that device so these keys run the L51 actions instead of KDE's.
 | Key | Default action |
 |---|---|
 | Fn + Alt + Space | Open L51 Control Center |
+| Fn + B | Boost on / off |
+| Fn + G | Game mode on / off |
+| Fn + 1 / 2 / 3 / 4 | Scene: Gaming / Work / Night / Stream |
 | Fn + ` (the key with the play/pause legend) | Media: play / pause |
 | Fn + F1 … F12 | Listed on the Hotkeys page, unbound by default (keys pass through) |
 | Backlight toggle key | Keyboard light on / off |
@@ -99,6 +131,9 @@ l51cc kbd --effect music --speed 60    # --speed is the beat sensitivity for mus
 l51cc kbd --effect none
 l51cc fan auto                 # firmware fan curve (default)
 l51cc fan 60                   # pin fans to 60 % (30..100)
+l51cc fan curve gaming         # fans follow a temperature curve (quiet | balanced | gaming | your saved curve)
+l51cc scene [name]             # list scenes / apply one
+l51cc boost [on|off|status]
 l51cc power                    # show CPU power state
 l51cc power quiet              # quiet | balanced | performance
 l51cc power --pl1 30 --pl2 45 --turbo off --epp balance_power
@@ -129,8 +164,8 @@ runtime directory, never which key it was or any text.
 ## CPU power
 
 Uses Intel RAPL power limits (`/sys/class/powercap/intel-rapl:0`), `intel_pstate/no_turbo` and the cpufreq energy
-preference. These are root-only in sysfs, so `install-drivers.sh` installs `system/l51cc-tmpfiles.conf` which gives the
-`wheel` group write access at boot. Limits reset to firmware defaults on reboot; the tray restores your last choice at login.
+preference, plus the package energy counter for the live watt readout. These are root-only in sysfs, so `install-drivers.sh`
+installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at boot. Limits reset to firmware defaults on reboot; the tray restores your last choice at login.
 
 | Profile | PL1 | PL2 | Turbo | Energy preference |
 |---|---|---|---|---|
@@ -153,10 +188,14 @@ preference. These are root-only in sysfs, so `install-drivers.sh` installs `syst
 * `l51cc/power.py` - RAPL / turbo / energy preference and CPU telemetry
 * `l51cc/hotkeys.py`, `l51cc/actions.py`, `l51cc/keynames.py` - hotkey service, bindable actions, key names
 * `l51cc/keypos.py` - key positions and the read-only key-press source for the glow effect
-* `tests/` - `python3 tests/test_hotkeys.py`, `python3 tests/test_effects.py`
+* `l51cc/scenes.py`, `l51cc/automation.py`, `l51cc/gamedetect.py`, `l51cc/telemetry.py`, `l51cc/curves.py` - scenes and snapshots, background
+  automation, game detection, throttle/power telemetry, fan-curve maths
+* `l51cc/health.py` - system health checks
+* `tests/` - `python3 tests/test_hotkeys.py`, `python3 tests/test_effects.py`, `python3 tests/test_core.py`
 * `l51cc/control.py` - saved settings, keyboard state, fan state, guard
 * `l51cc/effects.py`, `l51cc/music.py` - animations and beat detection
-* `l51cc/ui/` - GTK4 + libadwaita window (`app.py`), custom widgets, stylesheet and icons
+* `l51cc/ui/` - GTK4 + libadwaita window (`app.py`), pages (scenes, health, onboarding), widgets (gauges, curve editor,
+  animated effect tiles), stylesheet (`style.css`, `brand.css`) and icons
 * `l51cc/tray.py`, `l51cc/cli.py` - tray and command line
 * `system/` - udev rules, tmpfiles, module autoload, `l51cc-build-drivers.sh` and `l51cc-drivers.service`
 * `vendor-tuxedo-drivers/` - created by `install-drivers.sh` (pinned upstream checkout, not part of this repo)
