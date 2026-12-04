@@ -1,0 +1,14 @@
+[Unit]
+Description=Build L51 Control Center kernel drivers if missing for the running kernel
+Documentation=https://github.com/manaphassan/L51-Control-Center
+ConditionPathExists=/usr/local/libexec/l51cc-build-drivers
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/l51cc-build-drivers --if-missing
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

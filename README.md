@@ -5,7 +5,8 @@ Tray app + CLI for the **Level51 NH50_70RH** (Clevo NH50/NH70) laptop on Linux:
 * keyboard backlight: brightness, colour, animations and **music-reactive lighting**
 * fan speed with a thermal safety guard
 * CPU power: Quiet / Balanced / Performance profiles, power limits (PL1/PL2), turbo and energy preference
-* **hotkeys**: Fn+Space opens the app, and every Fn chord / special key can be bound to an action
+* **hotkeys**: Fn+Alt+Space opens the app, and every Fn chord (Fn+F1..F12, Fn+`, ...) or special key can be bound to an action
+* **automatic driver rebuilds**: a systemd service rebuilds and signs the kernel modules after every kernel update
 * a modern GTK4 + libadwaita window with a live dashboard, plus a tray icon for quick actions
 
 It talks to the Clevo firmware through the [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers)
@@ -18,7 +19,7 @@ will probably work too, but only this model has been tested.
 ## Setup
 
 ```sh
-bash install-drivers.sh   # fetches + builds tuxedo-drivers, signs with your akmods MOK key, installs udev/tmpfiles rules, loads modules (sudo)
+bash install-drivers.sh   # builds + signs the drivers, installs permissions and the auto-rebuild service (asks for your password)
 bash install-app.sh       # installs ~/.local/bin/l51cc, app icon, launcher and tray autostart
 l51cc window              # or open "L51 Control Center" from the app launcher
 l51cc tray &
@@ -27,7 +28,10 @@ l51cc tray &
 Requirements: `kernel-devel` for the running kernel, `python3-gobject`, `gtk4`, `libadwaita`, `libappindicator-gtk3`
 (tray), `pulseaudio-utils` (`parec`, for the music effects). With Secure Boot on, the akmods key (`kmodgenca`) must already be enrolled.
 
-Re-run `bash install-drivers.sh` after every kernel update.
+There is nothing to re-run after kernel updates: `install-drivers.sh` installs `l51cc-drivers.service`, which at every
+boot checks whether the modules exist for the running kernel and, if not, builds and signs them (installing
+`kernel-devel-<version>` first when needed; Fedora's `kernel-devel-matched` normally already did). The tray notices
+when they appear and restarts itself. `bash install-drivers.sh --uninstall` removes everything.
 
 ## Window and tray
 
@@ -55,11 +59,17 @@ service owns that device so these keys run the L51 actions instead of KDE's.
 
 | Key | Default action |
 |---|---|
-| Fn + Space | Open L51 Control Center |
+| Fn + Alt + Space | Open L51 Control Center |
+| Fn + ` (the key with the play/pause legend) | Media: play / pause |
+| Fn + F1 … F12 | Listed on the Hotkeys page, unbound by default (keys pass through) |
 | Backlight toggle key | Keyboard light on / off |
 | Backlight brighter / dimmer keys | Keyboard brighter / dimmer |
 | Backlight mode key | Next keyboard animation |
 | Touchpad toggle, airplane mode | Unchanged (handled by the desktop) |
+
+Hold **Fn first**, then add Alt / Ctrl / Shift, then press the key. While Fn is down, modifiers are held back and only
+replayed if the chord is not one of yours, so Fn+Alt+Space never shows the application a lone Alt (which would open
+KRunner). Plain Fn+Space is untouched and still types a space.
 
 Change them on the **Hotkeys** page or from the shell:
 
@@ -67,13 +77,14 @@ Change them on the **Hotkeys** page or from the shell:
 l51cc keys --list                          # current bindings
 l51cc keys --actions                       # available actions
 l51cc keys --bind fn+KEY_F5 power_next     # Fn+F5 cycles CPU power profiles
-l51cc keys --bind fn+KEY_SPACE open_keyboard
+l51cc keys --bind fn+ctrl+alt+KEY_K open_keyboard   # modifiers in the order ctrl, alt, shift, meta
 l51cc keys --unbind fn+KEY_F5              # pass the key through again
 l51cc keys --listen                        # print raw key events to find a key's name
 ```
 
-Actions include opening any page, keyboard light on/off / brighter / dimmer / next animation / next colour / music on/off,
-fan automatic / maximum / toggle, CPU profile (quiet, balanced, performance, next) and turbo on/off. Results appear in
+Actions include opening any page, media play/pause / next / previous, volume and mute, keyboard light on/off / brighter /
+dimmer / next animation / next colour / music on/off, fan automatic / maximum / toggle, CPU profile (quiet, balanced,
+performance, next) and turbo on/off. Results appear in
 Plasma's on-screen display. Turn the service off with the **Enable hotkeys** switch or `pkill -f "l51cc keys"`.
 
 ## Commands
@@ -96,7 +107,8 @@ l51cc tray
 ```
 
 Effects: `breathing`, `rainbow`, `rainbow-breathing`, `blink`, `random`, `music` (colour shifts on every beat),
-`music-pulse` (your colour pulses on every beat), `none`.
+`music-pulse` (your colour pulses on every beat), `reactive` (the keyboard glows on every key press, colour by key
+position), `reactive-pulse` (the same in your colour), `none`.
 
 ## Keyboard effects
 
@@ -107,6 +119,12 @@ The last keyboard settings are saved in `~/.config/l51cc/config.json` and re-app
 **Music effects** capture the monitor of your default audio output with `parec` (8 kHz mono), filter the bass, and
 flash on kicks using an adaptive threshold with automatic gain, in pure Python (~0.3 % CPU, no numpy). Nothing is
 recorded or stored, and the microphone is not used.
+
+**Key glow** (`reactive`, `reactive-pulse`): the backlight is a single zone, so the hardware can only glow as a whole.
+Each key press makes the whole keyboard flash and fade (`--speed` is the fade speed; `reactive` also picks the colour from
+where the key is, red on the left through to magenta on the right). The window's live preview draws the true radial
+ripple expanding from the pressed key. Only each key's position on the keyboard is used and kept for about 1.5 s in the
+runtime directory, never which key it was or any text.
 
 ## CPU power
 
@@ -134,14 +152,15 @@ preference. These are root-only in sysfs, so `install-drivers.sh` installs `syst
 * `l51cc/hw.py` - sysfs LED access and `/dev/tuxedo_io` ioctls
 * `l51cc/power.py` - RAPL / turbo / energy preference and CPU telemetry
 * `l51cc/hotkeys.py`, `l51cc/actions.py`, `l51cc/keynames.py` - hotkey service, bindable actions, key names
-* `tests/test_hotkeys.py` - hotkey logic tests (`python3 tests/test_hotkeys.py`)
+* `l51cc/keypos.py` - key positions and the read-only key-press source for the glow effect
+* `tests/` - `python3 tests/test_hotkeys.py`, `python3 tests/test_effects.py`
 * `l51cc/control.py` - saved settings, keyboard state, fan state, guard
 * `l51cc/effects.py`, `l51cc/music.py` - animations and beat detection
 * `l51cc/ui/` - GTK4 + libadwaita window (`app.py`), custom widgets, stylesheet and icons
 * `l51cc/tray.py`, `l51cc/cli.py` - tray and command line
-* `system/` - udev rules and module autoload
+* `system/` - udev rules, tmpfiles, module autoload, `l51cc-build-drivers.sh` and `l51cc-drivers.service`
 * `vendor-tuxedo-drivers/` - created by `install-drivers.sh` (pinned upstream checkout, not part of this repo)
 
 ## License
 
-No license has been chosen yet. tuxedo-drivers is GPL-2.0 and is downloaded separately, not redistributed here.
+MIT, see [LICENSE](LICENSE). tuxedo-drivers is GPL-2.0 and is downloaded separately, not redistributed here.
