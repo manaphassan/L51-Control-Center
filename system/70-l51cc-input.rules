@@ -1,4 +1,10 @@
-# L51 Control Center: let the logged-in user read the Huion Keydial K20 pad (dial service).
+# L51 Control Center: let the logged-in user read the Huion Keydial mini K20 (dial service).
 # This file must sort before 73-seat-late.rules, which is where systemd turns the "uaccess" tag into a
 # per-user ACL; a later file adds the tag but never gets the ACL.
+
+# USB, tablet mode: the pad
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="HUION Huion Keydial_K20", TAG+="uaccess"
+
+# Bluetooth (keyboard mode): the keys are a keyboard ("Keydial mini-021 Keyboard") and the dial press is on a hidraw node
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Keydial mini*", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="0005:256C:8251.*", TAG+="uaccess"

@@ -6,7 +6,7 @@ and lets you click any key to set what it does. It works under Wayland and X11, 
 
 ![The Huion page](screenshots/huion.png)
 
-Contents: [Set up](#set-up) · [The Huion page](#the-huion-page) · [Dial presets](#dial-presets) ·
+Contents: [Set up](#set-up) · [Bluetooth](#bluetooth) · [The Huion page](#the-huion-page) · [Dial presets](#dial-presets) ·
 [Command line](#command-line) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
 
 ## Set up
@@ -30,7 +30,36 @@ Check it by hand with `sudo libinput list-devices | grep -A8 Keydial`: the devic
 
 On other distributions you need the same two pieces: [huion-switcher](https://github.com/whot/huion-switcher) and
 [udev-hid-bpf](https://gitlab.freedesktop.org/libevdev/udev-hid-bpf) (the K20 program, `Huion__KeydialK20.bpf.c`, is part of it and of the kernel source tree).
-Only Fedora 45 / KDE Plasma (Wayland) has been tested, with K20 firmware `HUION_T21h_220610`.
+Only Fedora 45 / KDE Plasma (Wayland) has been tested, with K20 firmware `HUION_T21h_220610`, over USB and Bluetooth.
+
+## Bluetooth
+
+The K20 also works wirelessly, with one important difference: **over Bluetooth the dial cannot rotate usefully.**
+
+| | USB | Bluetooth |
+|---|---|---|
+| Keys 1-12 and 16-18 | yes | yes |
+| Dial press | yes | yes |
+| Dial rotation and presets | yes | **no** |
+| Keys 13-15 (Ctrl / Alt / Shift) | yes | not confirmed (see below) |
+| Tablet mode / `huion-switcher` | yes | not possible |
+
+Why: tablet mode is switched on through a USB-only request, and the kernel's K20 program is USB-only, so over Bluetooth the K20
+stays in *keyboard mode*. There its keys are ordinary keyboard keys (`K G L Delete`, `I D B E`, `S Z C V`, `Enter`, `Space`, `N`),
+which the app recognises and maps back to key numbers, and the dial press arrives on its own interface. The dial's rotation in this
+mode is a stream of large, random-looking numbers (about 60 to 90 reports for a single click, with mixed signs) that does not
+follow the direction you turn, the same "unreliable" dial that the Linux kernel's own K20 program documents. If you need the dial,
+connect the USB cable; the same page and bindings then work fully.
+
+Connect it like any Bluetooth device (hold its power button until it pairs, then add it in System Settings → Bluetooth). It
+shows up as `Keydial mini-NNN`. The Huion page then says *Keydial K20 is ready (Bluetooth)*.
+
+While the service is on, it **holds the Keydial's keyboard** so its keys do not type letters into your apps; the key does whatever
+you bound it to (an unbound key does nothing). Turn "Use the Keydial with L51 Control Center" off, or stop the service, and the
+keys type letters again. If the service ever crashes the kernel releases the keyboard by itself.
+
+The Huion "Ctrl+", "Alt+" and "Shift+" keys (13-15) are prefix keys in the K20's firmware. They did not send anything when pressed
+on their own over Bluetooth in testing, so bind other keys over Bluetooth and use USB for those three.
 
 ## The Huion page
 
@@ -131,9 +160,10 @@ Settings live in `~/.config/l51cc/config.json` (`dial_*` and `pad_buttons`).
 * **The dial chatters.** While it is touched it reports `+1, -1, +1, -1` about 60 times a second, and a real click is one extra
   notch hidden in that. The net position is reliable (one click = ±1), so a small filter tracks the position and reports a step
   only when it leaves the chatter band. This is why a plain "wheel" mapping feels random and this does not.
-* The `l51cc dial` service (started by the tray; it idles until a K20 in tablet mode is plugged in) reads the pad read-only and
+* The `l51cc dial` service (started by the tray; it idles until a K20 is plugged in or connected) reads the pad read-only and
   sends the result through one virtual keyboard-and-mouse device (`L51 pad`) created with `/dev/uinput`.
-* Nothing is grabbed, so Plasma still sees the pad. That is why a key should be mapped in one place only.
+* Over USB nothing is grabbed, so Plasma still sees the pad. That is why a key should be mapped in one place only. Over Bluetooth
+  the Keydial's keyboard is grabbed (see [Bluetooth](#bluetooth)) because its keys are otherwise typed as letters.
 
 ## Troubleshooting
 
@@ -148,6 +178,9 @@ Settings live in `~/.config/l51cc/config.json` (`dial_*` and `pad_buttons`).
 | The dial skips clicks or does too much | Change *Dial sensitivity* on the page, or `l51cc dial --clicks-per-step N`. |
 | Wrong direction | *Reverse direction* on the page, or `l51cc dial --invert`. |
 | Plasma's on-screen keyboard pops up | Unrelated to this app: System Settings → Keyboard → Virtual Keyboard → *None*. |
+| Bluetooth: the keys still type letters | The service is not running or is turned off, or it cannot read the Keydial. Check the Health page, reinstall the udev rule if it says no permission, then disconnect and reconnect the Keydial. |
+| Bluetooth: the dial does nothing when turned | Expected, see [Bluetooth](#bluetooth). Use the USB cable for the dial. |
+| Bluetooth: it works but then stops after sleep | The K20 sleeps and reconnects by itself; the service picks it up again within a few seconds. Press a key to wake it. |
 | Pen on a Huion Kamvas works but its buttons do nothing | Kamvas pads are handled by the kernel (`hid-uclogic`); map their buttons in Plasma's Drawing Tablet page. |
 
 When reporting a problem, include the output of `l51cc doctor` and `l51cc dial --status`.
@@ -157,4 +190,5 @@ When reporting a problem, include the output of `l51cc doctor` and `l51cc dial -
 * Only the **Keydial mini K20** is supported by this page. Other Huion tablets work through the kernel and Plasma, not through it.
 * The K20's **LED brightness, sleep time and built-in dial speed** are stored inside the device and cannot be changed from Linux.
 * **Per-application profiles** and Huion's **radial menu** are not implemented.
-* The dial and keys do nothing while the K20 is in keyboard mode (see [Set up](#set-up)).
+* Over USB the dial and keys do nothing while the K20 is in keyboard mode (see [Set up](#set-up)).
+* Over **Bluetooth** the dial cannot rotate usefully and keys 13-15 are unconfirmed (see [Bluetooth](#bluetooth)).

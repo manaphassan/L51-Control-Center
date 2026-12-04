@@ -11,7 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   program; Huion's default layout in one click; a Health check for `huion-switcher` and tablet mode (one-click install); and a
   service (`l51cc dial`) that filters the dial's chatter into one step per click. Dial presets (zoom, scroll, sideways scroll,
   volume, keyboard backlight, brush size, undo / redo, custom keys) cycle when you press the dial, with adjustable sensitivity.
-  New udev rule for reading the pad.
+  New udev rule for reading the pad. Bluetooth: the keys and the dial press work with the same bindings (the Keydial's keyboard
+  is held while the service runs so its keys do not type letters); dial rotation needs USB, where the K20 has a tablet mode.
 - **Scenes**: Gaming, Work, Night and Stream (or your own) set keyboard lighting, fans and CPU power in one click, from the
   Dashboard, the tray, the Scenes page or `Fn+1` to `Fn+4`. `l51cc scene [name]`.
 - **Boost** (`Fn+B`, `l51cc boost`): performance power and maximum fans; press again to restore exactly what you had.

@@ -270,10 +270,14 @@ def _huion_devices() -> dict[str, bool]:
 
 
 def _check_huion() -> Check | None:
-    """Only shown while a device that needs the switcher is plugged in."""
+    """Only shown while a device that needs the switcher is plugged in (or a Keydial is on Bluetooth)."""
     title = "Huion tablet mode"
     found = _huion_devices()
     if not found:
+        if dial.bluetooth_present():
+            return Check("huion", title, INFO,
+                         "Keydial K20 is connected over Bluetooth: its keys and the dial press work; "
+                         "the dial's rotation needs the USB cable.")
         return None
     names = ", ".join(HUION_SWITCHED_DEVICES[pid] for pid in sorted(found))
     if not os.path.exists(HUION_SWITCHER):
@@ -287,17 +291,21 @@ def _check_huion() -> Check | None:
 
 
 def _check_dial() -> Check | None:
-    """Only shown once the K20 is in tablet mode."""
-    if not _huion_devices().get("00000069", False):
+    """Only shown once the K20 is usable: in tablet mode over USB, or connected over Bluetooth."""
+    how = dial.connection()
+    if how is None:
         return None
     title = "Huion dial"
-    if dial.can_read_device() is False:
-        return Check("dial", title, WARN, "No permission to read the dial (udev rule missing).", FIX_INSTALLER)
+    access = dial.can_read_device() if how == "usb" else dial.bt_access()
+    if access is False:
+        return Check("dial", title, WARN, "No permission to read the Keydial (udev rule missing).", FIX_INSTALLER)
     cfg = dial.settings()
     if not cfg["enabled"]:
-        return Check("dial", title, INFO, "Turned off in the Hotkeys page.")
+        return Check("dial", title, INFO, "Turned off on the Huion page.")
     if not dial.service_running():
-        return Check("dial", title, WARN, "The dial service is not running, so the dial does nothing.", FIX_DIAL)
+        return Check("dial", title, WARN, "The dial service is not running, so the Keydial does nothing.", FIX_DIAL)
+    if how == "bluetooth":
+        return Check("dial", title, OK, "Keys and dial press are active over Bluetooth (turn the dial over USB).")
     return Check("dial", title, OK, f"Dial is active: {dial.MODES[cfg['mode']].lower()}.")
 
 

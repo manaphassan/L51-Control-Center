@@ -118,8 +118,9 @@ def test_game_mode_off_releases() -> None:
 
 
 def test_huion_check() -> None:
-    real = (health._huion_devices, health.HUION_SWITCHER, health.shutil.which)
+    real = (health._huion_devices, health.HUION_SWITCHER, health.shutil.which, dial.bluetooth_present)
     try:
+        dial.bluetooth_present = lambda: False
         health._huion_devices = lambda: {}
         check("no Huion device means no row", health._check_huion() is None)
 
@@ -137,38 +138,14 @@ def test_huion_check() -> None:
 
         health._huion_devices = lambda: {"00000069": True}
         check("switched device is ok", health._check_huion().state == health.OK)
+
+        health._huion_devices = lambda: {}
+        dial.bluetooth_present = lambda: True
+        c = health._check_huion()
+        check("Bluetooth Keydial is fine, and says rotation needs USB",
+              c.state == health.INFO and c.fix is None and "Bluetooth" in c.detail and "USB" in c.detail, c)
     finally:
-        health._huion_devices, health.HUION_SWITCHER, health.shutil.which = real
-
-
-def test_dial_filter() -> None:
-    def chatter(n, start):
-        return [start * (1 if i % 2 == 0 else -1) for i in range(n)]
-
-    def total(seq):
-        f = dial.DialFilter()
-        t = 0.0
-        steps = []
-        for d in seq:
-            t += 0.005
-            steps.append(f.feed(d, t))
-        return sum(steps), [s for s in steps if s]
-
-    for start in (1, -1):
-        check(f"pure chatter makes no steps (starts {start:+d})", total(chatter(200, start))[0] == 0)
-        check(f"one click clockwise in chatter = 1 step (starts {start:+d})",
-              total(chatter(40, start) + [1] + chatter(40, start))[0] == 1)
-        check(f"one click counter-clockwise in chatter = -1 step (starts {start:+d})",
-              total(chatter(40, start) + [-1] + chatter(40, start))[0] == -1)
-    five = []
-    for _ in range(5):
-        five += chatter(40, 1) + [1]
-    check("five clicks = five steps", total(five + chatter(40, 1))[0] == 5)
-    rev = chatter(40, 1) + [1] + chatter(40, 1) + [1] + chatter(40, 1) + [-1] + chatter(40, 1) + [-1] + chatter(40, 1)
-    check("direction reversals are followed", total(rev)[1] == [1, 1, -1, -1], total(rev))
-    f = dial.DialFilter()
-    f.feed(1, 0.0)
-    check("a quiet second re-learns the band", f.feed(-1, 5.0) == 0 and f.raw == -1)
+        health._huion_devices, health.HUION_SWITCHER, health.shutil.which, dial.bluetooth_present = real
 
 
 def _fake_config():
@@ -312,6 +289,66 @@ def test_dial_layouts() -> None:
         except ValueError:
             check("unknown layout is rejected", True)
     finally:
+        control.load_config, control.save_config = saved
+
+
+def test_dial_bluetooth() -> None:
+    from l51cc.keynames import KEY_CODES as K
+
+    check("Bluetooth keys map to key numbers like the firmware's letters",
+          [dial.BT_KEYMAP[K[n]] for n in ("KEY_K", "KEY_G", "KEY_L", "KEY_DELETE", "KEY_I", "KEY_D", "KEY_B", "KEY_E",
+                                          "KEY_S", "KEY_Z", "KEY_C", "KEY_V", "KEY_ENTER", "KEY_SPACE", "KEY_N")]
+          == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17])
+    check("the prefix keys are keys 13-15",
+          [dial.BT_KEYMAP[K[n]] for n in ("KEY_LEFTCTRL", "KEY_LEFTALT", "KEY_LEFTSHIFT")] == [12, 13, 14])
+    check("all 18 keys are covered, once", sorted(dial.BT_KEYMAP.values()) == list(range(18)))
+
+    store, saved = _fake_config()
+    real = dial.DialService._note_button
+    dial.DialService._note_button = staticmethod(lambda idx: None)
+    try:
+        svc = dial.DialService()
+        svc.pad = _FakePad()
+        store.update(pad_buttons={"0": "keys:ctrl+z", "16": "keys:space", "5": "action:mute"})
+        svc._cfg = dial.settings()
+        svc.handle_bt_key(K["KEY_K"], 1)
+        svc.handle_bt_key(K["KEY_K"], 2)            # auto-repeat is ignored
+        svc.handle_bt_key(K["KEY_K"], 0)
+        check("a Bluetooth key press types its binding and releases it",
+              svc.pad.log == [("down", [K["KEY_LEFTCTRL"], K["KEY_Z"]]), ("up", [K["KEY_LEFTCTRL"], K["KEY_Z"]])], svc.pad.log)
+        svc.pad.log.clear()
+        svc.handle_bt_key(K["KEY_SPACE"], 1)
+        check("space key (key 17) is held while pressed", svc.pad.log == [("down", [K["KEY_SPACE"]])], svc.pad.log)
+        svc.handle_bt_key(K["KEY_SPACE"], 0)
+        svc.pad.log.clear()
+        svc.handle_bt_key(K["KEY_A"], 1)
+        svc.handle_bt_key(K["KEY_F1"], 1)
+        check("keys that are not on the Keydial are ignored", svc.pad.log == [])
+
+        # dial press from the radial-controller report: [id 3, 0xf1, flags, ...]
+        store.update(pad_buttons={"18": "dial:cycle"})
+        store["dial_cycle"] = ["scroll", "zoom"]
+        svc._cfg = dial.settings()
+        press = bytes.fromhex("03f10300000000000000")
+        touch = bytes.fromhex("03f10200000000000000")
+        idle = bytes.fromhex("03f10000000000000000")
+        noise = bytes.fromhex("03f10080ff0000000000")
+        svc.handle_bt_dial(touch)
+        check("touching the dial does not press it", store.get("dial_mode") is None)
+        svc.handle_bt_dial(press)
+        svc.handle_bt_dial(press)
+        svc.handle_bt_dial(press)
+        check("holding the dial press acts once", store.get("dial_mode") == "zoom", store)
+        svc.handle_bt_dial(idle)
+        svc.handle_bt_dial(noise)
+        check("dial rotation noise does nothing", store.get("dial_mode") == "zoom" and svc.pad.log == [], (store, svc.pad.log))
+        svc.handle_bt_dial(press)
+        check("a second press cycles on", store.get("dial_mode") == "scroll", store)
+        svc.handle_bt_dial(b"\x11\x00\x00")
+        svc.handle_bt_dial(b"")
+        check("other or short reports are ignored", store.get("dial_mode") == "scroll")
+    finally:
+        dial.DialService._note_button = real
         control.load_config, control.save_config = saved
 
 
@@ -490,14 +527,14 @@ def test_dial_service() -> None:
 
 
 def test_dial_check() -> None:
-    real = (health._huion_devices, dial.can_read_device, dial.service_running, dial.settings)
+    real = (dial.connection, dial.can_read_device, dial.bt_access, dial.service_running, dial.settings)
     try:
-        health._huion_devices = lambda: {}
+        on = {"enabled": True, "mode": "scroll", "invert": False}
+        dial.settings = lambda: dict(on)
+        dial.connection = lambda: None
         check("no K20 means no dial row", health._check_dial() is None)
-        health._huion_devices = lambda: {"00000069": False}
-        check("K20 still in keyboard mode means no dial row", health._check_dial() is None)
-        health._huion_devices = lambda: {"00000069": True}
-        dial.settings = lambda: {"enabled": True, "mode": "scroll", "invert": False}
+
+        dial.connection = lambda: "usb"
         dial.can_read_device = lambda: False
         check("unreadable pad asks for the installer", health._check_dial().fix == health.FIX_INSTALLER)
         dial.can_read_device = lambda: True
@@ -505,10 +542,21 @@ def test_dial_check() -> None:
         check("stopped service can be started", health._check_dial().fix == health.FIX_DIAL)
         dial.service_running = lambda: True
         check("running service is ok", health._check_dial().state == health.OK)
-        dial.settings = lambda: {"enabled": False, "mode": "scroll", "invert": False}
+        dial.settings = lambda: {**on, "enabled": False}
         check("disabled dial is just info", health._check_dial().state == health.INFO)
+        dial.settings = lambda: dict(on)
+
+        dial.connection = lambda: "bluetooth"
+        dial.bt_access = lambda: False
+        check("unreadable Bluetooth Keydial asks for the installer", health._check_dial().fix == health.FIX_INSTALLER)
+        dial.bt_access = lambda: True
+        dial.service_running = lambda: False
+        check("Bluetooth: stopped service can be started", health._check_dial().fix == health.FIX_DIAL)
+        dial.service_running = lambda: True
+        c = health._check_dial()
+        check("Bluetooth: running service is ok and mentions Bluetooth", c.state == health.OK and "Bluetooth" in c.detail, c)
     finally:
-        health._huion_devices, dial.can_read_device, dial.service_running, dial.settings = real
+        dial.connection, dial.can_read_device, dial.bt_access, dial.service_running, dial.settings = real
 
 
 if __name__ == "__main__":

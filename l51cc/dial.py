@@ -20,6 +20,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import select
 import shlex
 import signal
@@ -54,8 +55,26 @@ LAST_BUTTON_FILE = os.path.join(control._RUNTIME_DIR, "pad-last.json")   # for "
 IDLE_RESET_S = 1.0                               # after this much quiet the chatter band is re-learned
 RECHECK_S = 2.0                                  # how often to look for the device when it is missing
 
+EVIOCGRAB = 0x40044590
+BT_ID = "0005:256C:8251"                         # bus 5 = Bluetooth; USB is 0003:256C:0069
+BT_NAME = "Keydial mini"                         # "Keydial mini-021": the number is per unit
+
 BUTTON_COUNT = 19                                # libinput pad buttons 0..18
 DIAL_PRESS = 18
+
+
+# Over Bluetooth there is no tablet mode: the K20 stays in keyboard mode, where its keys are ordinary keyboard keys.
+# Keys 13-15 are Huion's "Ctrl+ / Alt+ / Shift+" prefix keys (modifiers). The firmware may only send those together with
+# another key, in which case they cannot be told apart from the keys themselves.
+BT_KEYMAP = {name_code: idx for idx, name_code in enumerate(
+    KEY_CODES[n] for n in (
+        "KEY_K", "KEY_G", "KEY_L", "KEY_DELETE",
+        "KEY_I", "KEY_D", "KEY_B", "KEY_E",
+        "KEY_S", "KEY_Z", "KEY_C", "KEY_V",
+        "KEY_LEFTCTRL", "KEY_LEFTALT", "KEY_LEFTSHIFT", "KEY_ENTER",
+        "KEY_SPACE", "KEY_N",
+    ))}
+BT_DIAL_REPORT = 3                               # the dial's radial-controller report id over Bluetooth
 
 
 # --------------------------------------------------------------------------- #
@@ -543,11 +562,68 @@ def device_ready() -> bool:
     return bool(health._huion_devices().get("00000069", False))
 
 
+def bluetooth_present() -> bool:
+    """True when a Huion Keydial mini is connected over Bluetooth."""
+    import glob
+
+    return bool(glob.glob(f"/sys/bus/hid/devices/{BT_ID}.*"))
+
+
+def find_bt_keyboard() -> str | None:
+    """/dev/input/eventN of the Bluetooth Keydial's keyboard (its keys), or None."""
+    try:
+        text = open("/proc/bus/input/devices").read()
+    except OSError:
+        return None
+    for block in text.split("\n\n"):
+        m = re.search(r'N: Name="(.*)"', block)
+        if (m and m.group(1).startswith(BT_NAME) and m.group(1).endswith(" Keyboard")
+                and "Vendor=256c" in block and "Product=8251" in block):
+            ev = re.search(r"\b(event\d+)\b", block)
+            if ev:
+                return f"/dev/input/{ev.group(1)}"
+    return None
+
+
+def find_bt_dial() -> str | None:
+    """/dev/hidrawN of the Bluetooth Keydial's dial interface (the radial controller), or None."""
+    import glob
+
+    for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        dev = os.path.realpath(os.path.join(node, "device"))
+        if BT_ID not in dev.upper():
+            continue
+        try:
+            with open(os.path.join(dev, "report_descriptor"), "rb") as f:
+                if b"\x09\x0e" in f.read():          # Generic Desktop: System Multi-Axis Controller
+                    return "/dev/" + os.path.basename(node)
+        except OSError:
+            continue
+    return None
+
+
+def connection() -> str | None:
+    """"usb" when the K20 is in tablet mode, "bluetooth" when it is connected wirelessly, else None."""
+    if device_ready():
+        return "usb"
+    return "bluetooth" if bluetooth_present() else None
+
+
+def bt_access() -> bool | None:
+    """True/False if the Bluetooth Keydial's keyboard and dial can be read, None when it is not connected."""
+    if not bluetooth_present():
+        return None
+    nodes = [find_bt_keyboard(), find_bt_dial()]
+    return all(n is not None and os.access(n, os.R_OK) for n in nodes)
+
+
 class DialService:
     def __init__(self, dump: bool = False) -> None:
         self.dump = dump
         self.filter = DialFilter()
-        self.fd: int | None = None
+        self.srcs: dict[int, str] = {}            # open device fd -> "usb" | "btkeys" | "btdial"
+        self._grabbed: set[int] = set()
+        self._bt_pressed = False
         self.pad: VirtualPad | None = None
         self.held: dict[int, object] = {}         # pad button -> function that lets go of what it is holding
         self._acc = 0                             # clicks collected towards the next dial action
@@ -562,31 +638,75 @@ class DialService:
         self._stop = True
 
     def _open(self) -> None:
-        if not device_ready():
-            return
-        node = hotkeys.find_event_node(DEVICE_NAME)
+        if device_ready():
+            self._open_usb()
+        elif bluetooth_present():
+            self._open_bluetooth()
+
+    def _open_node(self, node: str | None, kind: str) -> bool:
         if node is None:
-            return
+            return False
         try:
-            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
         except PermissionError:
             if not self._warned:
                 print(f"dial: no permission to read {node}; re-run the L51 installer (udev rule)", file=sys.stderr)
                 self._warned = True
-            return
+            return False
         except OSError:
-            return
-        self._warned = False
-        self.filter = DialFilter()
+            return False
+        self.srcs[fd] = kind
         print(f"dial: reading {node}", file=sys.stderr, flush=True)
+        return True
+
+    def _open_usb(self) -> None:
+        if self._open_node(hotkeys.find_event_node(DEVICE_NAME), "usb"):
+            self._warned = False
+            self.filter = DialFilter()
+
+    def _open_bluetooth(self) -> None:
+        """Keyboard mode over Bluetooth: the keys are keyboard keys, the dial press is on the radial-controller interface."""
+        if self._open_node(find_bt_keyboard(), "btkeys"):
+            self._warned = False
+            self._bt_pressed = False
+            self._open_node(find_bt_dial(), "btdial")
+            self._sync_grab()
+
+    def _sync_grab(self) -> None:
+        """Hold the Keydial's keyboard while the service is on, so its keys do not type letters into your apps.
+
+        The grab is dropped by the kernel if this process dies, and here when the service is turned off.
+        """
+        want = self._cfg["enabled"]
+        for fd, kind in self.srcs.items():
+            if kind != "btkeys":
+                continue
+            if want and fd not in self._grabbed:
+                try:
+                    fcntl.ioctl(fd, EVIOCGRAB, 1)
+                    self._grabbed.add(fd)
+                except OSError:
+                    pass
+            elif not want and fd in self._grabbed:
+                try:
+                    fcntl.ioctl(fd, EVIOCGRAB, 0)
+                except OSError:
+                    pass
+                self._grabbed.discard(fd)
 
     def _close(self) -> None:
-        if self.fd is not None:
+        for fd in list(self.srcs):
+            if fd in self._grabbed:
+                try:
+                    fcntl.ioctl(fd, EVIOCGRAB, 0)
+                except OSError:
+                    pass
             try:
-                os.close(self.fd)
+                os.close(fd)
             except OSError:
                 pass
-            self.fd = None
+        self.srcs.clear()
+        self._grabbed.clear()
         self._release_held()
 
     def _release_held(self) -> None:
@@ -606,18 +726,20 @@ class DialService:
         signal.signal(signal.SIGINT, self.stop)
         try:
             while not self._stop:
-                if self.fd is None:
+                if not self.srcs:
                     now = time.monotonic()
                     if now >= self._next_check:
                         self._next_check = now + RECHECK_S
                         self._open()
-                    if self.fd is None:
+                    if not self.srcs:
                         time.sleep(0.25)
                         continue
-                ready, _w, _x = select.select([self.fd], [], [], 0.5)
-                if ready:
-                    self._read()
+                ready, _w, _x = select.select(list(self.srcs), [], [], 0.5)
+                for fd in ready:
+                    if fd in self.srcs:
+                        self._read(fd)
                 self._reload_settings()
+                self._sync_grab()
         finally:
             self._close()
             if self.pad:
@@ -637,17 +759,25 @@ class DialService:
             self._cfg_mtime = mtime
             self._cfg = settings()
 
-    def _read(self) -> None:
+    def _read(self, fd: int) -> None:
+        kind = self.srcs.get(fd)
         try:
-            data = os.read(self.fd, _EVENT.size * 64)
+            data = os.read(fd, 4096 if kind == "btdial" else _EVENT.size * 64)
         except BlockingIOError:
             return
-        except OSError:                  # unplugged
+        except OSError:                  # unplugged / disconnected
             self._close()
+            return
+        if kind == "btdial":
+            self.handle_bt_dial(data)
             return
         for off in range(0, len(data) - _EVENT.size + 1, _EVENT.size):
             _s, _u, etype, code, value = _EVENT.unpack_from(data, off)
-            self.handle(etype, code, value)
+            if kind == "btkeys":
+                if etype == EV_KEY:
+                    self.handle_bt_key(code, value)
+            else:
+                self.handle(etype, code, value)
 
     def handle(self, etype: int, code: int, value: int) -> None:
         if etype == EV_REL and code == REL_WHEEL and value:
@@ -658,6 +788,24 @@ class DialService:
             idx = button_index(code)
             if idx is not None:
                 self.button(idx, value == 1)
+
+    def handle_bt_key(self, code: int, value: int) -> None:
+        """A key of the Bluetooth Keydial (an ordinary keyboard key). Auto-repeat (2) is ignored."""
+        idx = BT_KEYMAP.get(code)
+        if idx is not None and value in (0, 1):
+            self.button(idx, value == 1)
+
+    def handle_bt_dial(self, report: bytes) -> None:
+        """Dial-interface report over Bluetooth: [id 3, 0xf1, flags, ...]. Only the press is usable.
+
+        flags: bit 0 = pressed, bit 1 = touched. The rotation bytes that follow are noise in this mode.
+        """
+        if len(report) < 3 or report[0] != BT_DIAL_REPORT:
+            return
+        pressed = bool(report[2] & 1)
+        if pressed != self._bt_pressed:
+            self._bt_pressed = pressed
+            self.button(DIAL_PRESS, pressed)
 
     # -------------------------------------------------------------- output
     def _pad(self) -> VirtualPad:

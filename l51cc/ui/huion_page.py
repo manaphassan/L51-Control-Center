@@ -646,19 +646,27 @@ class HuionPage(Gtk.Box):
         return any(w.get_focus_child() is not None for w in (self.custom_cw, self.custom_ccw))
 
     def _update_status(self) -> None:
+        how = dial.connection()
         found = health._huion_devices().get("00000069")
-        if found is None:
-            state, title, sub = "info", "No Keydial K20 found", "Plug it in. The dial and keys work once it is in tablet mode."
-        elif not found:
+        if how is None and found is None:
+            state, title, sub = "info", "No Keydial K20 found", (
+                "Plug it in by USB, or connect it over Bluetooth. The dial works fully over USB in tablet mode."
+            )
+        elif how is None:
             state, title, sub = "warn", "Keydial is in keyboard mode", (
                 "Open the Health page and use Fix on 'Huion tablet mode', then unplug and replug the Keydial."
             )
-        elif dial.can_read_device() is False:
+        elif (dial.can_read_device() if how == "usb" else dial.bt_access()) is False:
             state, title, sub = "warn", "Cannot read the Keydial", "The udev rule is missing. Use Fix on the Health page."
         elif not dial.settings()["enabled"]:
             state, title, sub = "info", "Keydial is turned off here", "Turn it on below."
         elif not dial.service_running():
             state, title, sub = "warn", "The dial service is not running", "Use Fix on the Health page, or run: l51cc tray"
+        elif how == "bluetooth":
+            state, title, sub = "ok", "Keydial K20 is ready (Bluetooth)", (
+                "All keys and the dial press work. The dial's rotation needs the USB cable: over Bluetooth the "
+                "Keydial has no tablet mode and its dial signal is unusable."
+            )
         else:
             state, title, sub = "ok", "Keydial K20 is ready", "Turn the dial or press a key to try it."
         set_dot_state(self._dot, state)

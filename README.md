@@ -27,14 +27,14 @@ window for the **Huion Keydial mini K20**.
 * the device **drawn on screen**: click any of the 18 keys to give it a shortcut, a mouse button, a media key, an app action or a program
 * a **dial that actually works**: its raw signal chatters, so it is filtered into one clean step per click, with presets
   (scroll, zoom, volume, brush size, undo / redo ...) that **pressing the dial** cycles through
-* works under Wayland and X11 with no Huion driver, and leaves Plasma and your apps untouched
+* works under Wayland and X11 with no Huion driver; over USB it leaves Plasma and your apps untouched, and **Bluetooth** gets the keys and the dial press (not the rotation)
 
 ## Hardware
 
 | Device | Support | Notes |
 |---|---|---|
 | Level51 NH50_70RH (Clevo NH50/NH70) | full | Tested on Fedora 45, KDE Plasma (Wayland), kernel 7.3, Secure Boot on. Other Clevo laptops exposing `CLV0001` over ACPI will probably work, untested. |
-| Huion Keydial mini K20 | full | Keys, dial, dial presets. Needs `huion-switcher` and the kernel's K20 program, see the [guide](docs/huion-keydial.md). Tested with firmware `HUION_T21h_220610`. |
+| Huion Keydial mini K20 | USB: full. Bluetooth: keys and dial press | Keys, dial, dial presets over USB (needs `huion-switcher` and the kernel's K20 program). Over Bluetooth the dial cannot rotate usefully, see the [guide](docs/huion-keydial.md#bluetooth). Tested with firmware `HUION_T21h_220610`. |
 | Huion Kamvas / Inspiroy pens | not managed | They work through the kernel and Plasma's Drawing Tablet page. This app does not manage them. |
 
 The laptop side talks to the Clevo firmware through the [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers)
@@ -187,6 +187,10 @@ Full guide: **[docs/huion-keydial.md](docs/huion-keydial.md)**. In short:
 The same is available from the shell (`l51cc dial --help`, e.g. `l51cc dial --button 4 keys:ctrl+z`). A key should be mapped here
 *or* in Plasma's Drawing Tablet page, not both.
 
+**Over Bluetooth** the K20 cannot use tablet mode, so the keys and the dial press work with the same bindings, but the dial's
+rotation does not (its signal is unusable in that mode). Use the USB cable when you need the dial; details in the
+[guide](docs/huion-keydial.md#bluetooth).
+
 ## Commands
 
 ```sh
@@ -262,7 +266,7 @@ installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at bo
 * The hotkey service reads the laptop's keyboard (it grabs it only while Fn is held, or in game mode). The Keydial service reads
   only the K20's pad. Neither stores what you type.
 * The packaged rules give the `wheel` group / your session user access to the fan interface, the keyboard backlight, the CPU power
-  limits, `/dev/uinput` and the K20 pad, and nothing else. Fan control writes to the embedded controller, see **Fan safety**.
+  limits, `/dev/uinput` and the K20 (pad over USB, keyboard and dial interface over Bluetooth), and nothing else. Fan control writes to the embedded controller, see **Fan safety**.
 * A key bound to *Run a program* runs that command as you; the config file is in your home directory, so treat it as you would
   a shell profile.
 
