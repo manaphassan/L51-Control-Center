@@ -105,7 +105,7 @@ def current_parts(kbd: Keyboard | None = None) -> dict:
     kbd = kbd or Keyboard.detect()
     parts: dict = {}
     if kbd.available:
-        st = control.kbd_state(kbd)
+        st = control.kbd_live_state(kbd)
         parts["kbd"] = {
             "effect": st["effect"], "brightness": st["brightness"],
             "color": list(st["color"]), "speed": st["speed"],

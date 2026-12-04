@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from l51cc import curves, gamedetect, hotkeys, telemetry  # noqa: E402
+from l51cc import curves, gamedetect, health, hotkeys, telemetry  # noqa: E402
 from l51cc.keynames import KEY_CODES  # noqa: E402
 
 FAILURES: list[str] = []
@@ -37,6 +37,13 @@ def test_curves() -> None:
         check(f"preset {name} is already valid", curves.sanitize(preset) == list(preset), curves.sanitize(preset))
 
 
+def test_guard_in_curve_mode() -> None:
+    pts = curves.PRESETS["quiet"]
+    check("at the guard temperature a curve goes to 100 %, not to firmware auto", curves.duty_for(pts, 85) == 100)
+    check("below the guard the curve decides", curves.duty_for(pts, 50) == round(curves.interpolate(pts, 50)))
+    check("next_duty jumps to 100 % at the guard", curves.next_duty(pts, 90, 40) == 100)
+
+
 def test_smoothing() -> None:
     pts = curves.PRESETS["gaming"]
     check("first duty is applied immediately", curves.next_duty(pts, 60, None) is not None)
@@ -47,7 +54,8 @@ def test_smoothing() -> None:
 
 def test_classify() -> None:
     check("thermal throttling wins when hot", telemetry.classify(95, 100, 45, 45, True)[:2] == ("Thermal throttling", "bad"))
-    check("firmware throttling when cool is not called thermal", telemetry.classify(50, 20, 10, 45, True)[:2] == ("Throttled by firmware", "warn"))
+    check("firmware throttling when busy but cool is not called thermal", telemetry.classify(50, 80, 10, 45, True)[:2] == ("Throttled by firmware", "warn"))
+    check("firmware throttle counter is ignored at idle", telemetry.classify(50, 5, 5, 45, True)[:2] == ("Running free", "ok"))
     status, level, limited = telemetry.classify(80, 95, 44.0, 45, False)
     check("power limited near PL1 under load", limited and level == "warn" and "45 W" in status, status)
     check("light load is never 'limited'", not telemetry.classify(60, 20, 44.0, 45, False)[2])
@@ -107,6 +115,30 @@ def test_game_mode_off_releases() -> None:
     hotkeys.GAMEMODE_FILE = "/nonexistent/l51-gamemode"
     svc._follow_game_mode()
     check("leaving game mode drops the grab", not src.grabbed and not src.permanent, (src.grabbed, src.permanent))
+
+
+def test_huion_check() -> None:
+    real = (health._huion_devices, health.HUION_SWITCHER, health.shutil.which)
+    try:
+        health._huion_devices = lambda: {}
+        check("no Huion device means no row", health._check_huion() is None)
+
+        health._huion_devices = lambda: {"00000069": False}
+        health.HUION_SWITCHER = "/nonexistent/huion-switcher"
+        health.shutil.which = lambda name: "/usr/bin/dnf" if name == "dnf" else None
+        c = health._check_huion()
+        check("missing switcher offers the install fix", c.state == health.WARN and c.fix == health.FIX_HUION, c)
+        health.shutil.which = lambda name: None
+        check("no dnf means no one-click fix", health._check_huion().fix is None)
+
+        health.HUION_SWITCHER = os.path.abspath(__file__)          # any existing file
+        c = health._check_huion()
+        check("installed but not switched asks for a replug", c.state == health.WARN and c.fix is None and "again" in c.detail, c)
+
+        health._huion_devices = lambda: {"00000069": True}
+        check("switched device is ok", health._check_huion().state == health.OK)
+    finally:
+        health._huion_devices, health.HUION_SWITCHER, health.shutil.which = real
 
 
 if __name__ == "__main__":

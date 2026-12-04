@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import control
@@ -187,6 +188,40 @@ def _boost(args) -> int:
     return 0
 
 
+def _doctor(_args) -> int:
+    """Print a diagnostic report suitable for pasting into a bug report."""
+    import platform
+    import subprocess
+
+    from . import __version__, health
+
+    def read(path: str) -> str:
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return "?"
+
+    def run(*cmd: str) -> str:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip() or "?"
+        except (OSError, subprocess.SubprocessError):
+            return "?"
+
+    print(f"L51 Control Center {__version__}")
+    print(f"Machine      : {read('/sys/class/dmi/id/sys_vendor')} {read('/sys/class/dmi/id/product_name')}"
+          f" (BIOS {read('/sys/class/dmi/id/bios_version')})")
+    print(f"Kernel       : {platform.release()}   Python {platform.python_version()}")
+    print(f"Desktop      : {os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {os.environ.get('XDG_SESSION_TYPE', '?')}")
+    print(f"Modules      : {', '.join(m for m in ('tuxedo_io', 'tuxedo_keyboard', 'clevo_acpi', 'clevo_wmi') if f'{m} ' in read('/proc/modules')) or 'none loaded'}")
+    print(f"Rebuild unit : {run('systemctl', 'is-enabled', 'l51cc-drivers.service')} / {run('systemctl', 'is-active', 'l51cc-drivers.service')}")
+    print("Checks:")
+    marks = {"ok": "ok  ", "warn": "WARN", "bad": "FAIL", "info": "info"}
+    for c in health.run_checks():
+        print(f"  [{marks.get(c.state, c.state)}] {c.title}: {c.detail}")
+    return 0
+
+
 def _keys(args) -> int:
     from . import hotkeys
     from .actions import all_actions
@@ -233,6 +268,9 @@ def _tray(_args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="l51cc", description="Level51 NH50_70RH control center")
+    from . import __version__
+
+    parser.add_argument("--version", action="version", version=f"l51cc {__version__}")
     sub = parser.add_subparsers(dest="cmd")
 
     sub.add_parser("status", help="show keyboard and fan status").set_defaults(func=_status)
@@ -256,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--turbo", choices=["on", "off"])
     p.add_argument("--epp", help="performance | balance_performance | balance_power | power")
     p.set_defaults(func=_power)
+
+    sub.add_parser("doctor", help="print a diagnostic report for bug reports").set_defaults(func=_doctor)
 
     p = sub.add_parser("scene", help="list or apply a scene")
     p.add_argument("name", nargs="?", help="scene key, e.g. gaming | work | night | stream")

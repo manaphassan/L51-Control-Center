@@ -453,7 +453,7 @@ class CurveEditor(Gtk.DrawingArea):
         cr.line_to(round(gx) + 0.5, y1)
         cr.stroke()
         cr.restore()
-        caption = f"Auto takeover at {GUARD_TEMP} °C"
+        caption = f"Full speed from {GUARD_TEMP} °C"
         font = "Sans 8"
         tw, th = self._measure(area, caption, font)
         if tw > ph - 8:

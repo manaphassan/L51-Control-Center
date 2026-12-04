@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build, sign and install the Clevo kernel modules (tuxedo-drivers) for one kernel.
-# Runs as root. Installed to /usr/local/libexec/l51cc-build-drivers by install-drivers.sh and
-# run at boot by l51cc-drivers.service, so drivers are rebuilt automatically after kernel updates.
+# Runs as root. Installed to /usr/libexec (RPM) or /usr/local/libexec (install-drivers.sh) as
+# l51cc-build-drivers and run at boot by l51cc-drivers.service, so drivers are rebuilt automatically after kernel updates.
 #
 #   l51cc-build-drivers [--if-missing] [KERNEL_VERSION]
 #
@@ -9,7 +9,14 @@
 
 set -euo pipefail
 
-SRC="${L51CC_SRC:-/usr/local/share/l51cc/tuxedo-drivers}"
+# Packaged installs keep the pinned driver source in /usr/share; install-drivers.sh uses /usr/local/share.
+SRC="${L51CC_SRC:-}"
+if [ -z "$SRC" ]; then
+  for d in /usr/share/l51cc/tuxedo-drivers /usr/local/share/l51cc/tuxedo-drivers; do
+    [ -f "$d/Makefile" ] && { SRC="$d"; break; }
+  done
+fi
+SRC="${SRC:-/usr/share/l51cc/tuxedo-drivers}"
 MODS=(
   src/tuxedo_compatibility_check/tuxedo_compatibility_check.ko
   src/clevo_acpi.ko
