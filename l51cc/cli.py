@@ -29,7 +29,8 @@ def _status(_args) -> int:
     print("Fans")
     if fans.available():
         state = control.fan_state()
-        mode = "auto" if state["mode"] == "auto" else f"manual {state['percent']}%"
+        mode = {"auto": "auto", "curve": f"curve (now {state.get('percent', '?')}%)"}.get(
+            state["mode"], f"manual {state.get('percent', '?')}%")
         print(f"  mode       : {mode}")
         for fan in fans.read():
             print(f"  fan {fan.index + 1}      : {fan.duty_percent:3d}%  EC temp {fan.temp_c} C  (raw 0x{fan.raw:08x})")
@@ -84,7 +85,22 @@ def _fan(args) -> int:
     fans = Fans()
     if args.speed is None:
         state = control.fan_state()
-        print("auto" if state["mode"] == "auto" else f"manual {state['percent']}%")
+        if state["mode"] == "curve":
+            print("curve " + " ".join(f"{t}C:{d}%" for t, d in state["points"]) + f"  (now {state.get('percent', '?')}%)")
+        else:
+            print("auto" if state["mode"] == "auto" else f"manual {state['percent']}%")
+        return 0
+    if args.speed.lower() == "curve":
+        from . import curves
+
+        name = args.curve
+        points = None
+        if name:
+            if name not in curves.PRESETS:
+                raise ValueError(f"unknown curve {name!r} (choose from {', '.join(curves.PRESETS)})")
+            points = curves.PRESETS[name]
+        pts = control.set_fan_curve(fans, points)
+        print("fans: curve " + " ".join(f"{t}C:{d}%" for t, d in pts))
         return 0
     if args.speed.lower() == "auto":
         control.set_fan_auto(fans)
@@ -134,9 +150,48 @@ def _power(args) -> int:
     return 0
 
 
+def _scene(args) -> int:
+    from . import scenes
+
+    all_scenes = scenes.load_scenes()
+    if args.name is None:
+        active = scenes.active_scene()
+        for key, sc in all_scenes.items():
+            print(f"{'*' if key == active else ' '} {key:10s} {sc.get('title', key):12s} {scenes_summary(sc)}")
+        return 0
+    if args.name not in all_scenes:
+        raise ValueError(f"unknown scene {args.name!r} (choose from {', '.join(all_scenes)})")
+    problems = scenes.apply_scene(args.name)
+    print(f"scene {args.name} applied" + (f" ({'; '.join(problems)})" if problems else ""))
+    return 0
+
+
+def scenes_summary(sc: dict) -> str:
+    from .ui.scenes_page import summarise
+
+    return summarise(sc)
+
+
+def _boost(args) -> int:
+    from . import scenes
+
+    if args.state == "status":
+        print("on" if scenes.boost_active() else "off")
+        return 0
+    want = None if args.state is None else args.state == "on"
+    if want is not None and want == scenes.boost_active():
+        print("boost already " + ("on" if want else "off"))
+        return 0
+    on, problems = scenes.boost_toggle()
+    print("boost " + ("on" if on else "off") + (f" ({'; '.join(problems)})" if problems else ""))
+    return 0
+
+
 def _keys(args) -> int:
     from . import hotkeys
-    from .actions import ACTIONS
+    from .actions import all_actions
+
+    ACTIONS = all_actions()
 
     if args.listen:
         return hotkeys.listen()
@@ -190,7 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_kbd)
 
     p = sub.add_parser("fan", help="fan speed")
-    p.add_argument("speed", nargs="?", help=f"auto | {FAN_MIN_PERCENT}..100 (percent)")
+    p.add_argument("speed", nargs="?", help=f"auto | curve | {FAN_MIN_PERCENT}..100 (percent)")
+    p.add_argument("curve", nargs="?", help="with 'curve': quiet | balanced | gaming (default: your saved curve)")
     p.set_defaults(func=_fan)
 
     p = sub.add_parser("power", help="CPU power profile and limits")
@@ -201,6 +257,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--epp", help="performance | balance_performance | balance_power | power")
     p.set_defaults(func=_power)
 
+    p = sub.add_parser("scene", help="list or apply a scene")
+    p.add_argument("name", nargs="?", help="scene key, e.g. gaming | work | night | stream")
+    p.set_defaults(func=_scene)
+
+    p = sub.add_parser("boost", help="Boost: performance power + maximum fans")
+    p.add_argument("state", nargs="?", choices=["on", "off", "status"])
+    p.set_defaults(func=_boost)
+
     p = sub.add_parser("keys", help="hotkey service (Fn chords and special keys)")
     p.add_argument("--listen", action="store_true", help="print raw key events (debugging)")
     p.add_argument("--list", action="store_true", help="show current key bindings")
@@ -210,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_keys)
 
     p = sub.add_parser("window", help="open the control center window")
-    p.add_argument("--page", choices=["dashboard", "keyboard", "fans", "power", "hotkeys"], help="page to show")
+    p.add_argument("--page", choices=["dashboard", "scenes", "keyboard", "fans", "power", "hotkeys", "health"], help="page to show")
     p.set_defaults(func=_window)
     sub.add_parser("tray", help="run the system tray app").set_defaults(func=_tray)
     sub.add_parser("guard", help=argparse.SUPPRESS).set_defaults(func=lambda _a: control.run_guard())

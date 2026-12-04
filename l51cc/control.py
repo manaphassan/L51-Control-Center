@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from . import curves
 from .hw import FAN_MIN_PERCENT, Fans, HardwareError, Keyboard, cpu_package_temp
 
 # If any temperature reaches this while the fans are pinned manually, the guard
@@ -26,6 +27,7 @@ _RUNTIME_DIR = os.path.join(
     os.environ.get("XDG_RUNTIME_DIR", f"/tmp/l51cc-{os.getuid()}"), "l51cc"
 )
 _FAN_STATE = os.path.join(_RUNTIME_DIR, "fan.json")
+_FAN_NOW = os.path.join(_RUNTIME_DIR, "fan-now.json")
 _GUARD_PID = os.path.join(_RUNTIME_DIR, "guard.pid")
 ANIM_STATE = os.path.join(_RUNTIME_DIR, "anim.json")
 ANIM_PID = os.path.join(_RUNTIME_DIR, "anim.pid")
@@ -166,12 +168,26 @@ def apply_saved_keyboard(kbd: Keyboard) -> None:
 # Fan state + guard
 # --------------------------------------------------------------------------- #
 def fan_state() -> dict:
-    """Return {"mode": "auto"} or {"mode": "manual", "percent": N}."""
+    """Return {"mode": "auto"}, {"mode": "manual", "percent": N} or {"mode": "curve", "points": [...], "percent": N}."""
     try:
         with open(_FAN_STATE) as f:
-            return json.load(f)
+            state = json.load(f)
     except (OSError, ValueError):
         return {"mode": "auto"}
+    if state.get("mode") == "curve":
+        try:
+            with open(_FAN_NOW) as f:
+                state["percent"] = int(json.load(f)["percent"])
+        except (OSError, ValueError, KeyError):
+            pass
+    return state
+
+
+def _write_fan_now(percent: int) -> None:
+    """Duty the curve is currently applying. Owned by the guard; never touches fan.json."""
+    os.makedirs(_RUNTIME_DIR, exist_ok=True)
+    with open(_FAN_NOW, "w") as f:
+        json.dump({"percent": percent}, f)
 
 
 def _write_fan_state(state: dict | None) -> None:
@@ -209,9 +225,35 @@ def set_fan_manual(fans: Fans, percent: int) -> None:
     _ensure_guard()
 
 
+def fan_curve_points() -> list[tuple[int, int]]:
+    """The saved custom curve, or the default preset."""
+    saved = load_config().get("fan_curve")
+    return curves.sanitize(saved) if saved else list(curves.PRESETS[curves.DEFAULT_CURVE])
+
+
+def set_fan_curve(fans: Fans, points=None, persist: bool = True) -> list[tuple[int, int]]:
+    """Let the guard process drive the fans along a temperature curve."""
+    pts = curves.sanitize(points) if points is not None else fan_curve_points()
+    if persist:
+        save_config(fan_curve=[list(p) for p in pts])
+    temp = max_temperature(fans)
+    if temp >= GUARD_TEMP_C:
+        raise HardwareError(f"refusing fan curve: system is already at {GUARD_TEMP_C} C or hotter")
+    duty = max(FAN_MIN_PERCENT, min(100, round(curves.interpolate(pts, temp))))
+    fans.set_percent(duty)
+    _write_fan_state({"mode": "curve", "points": [list(p) for p in pts]})
+    _write_fan_now(duty)
+    _ensure_guard()
+    return pts
+
+
 def set_fan_auto(fans: Fans) -> None:
+    _write_fan_state(None)      # first: tells the guard to stop touching the fans
+    try:
+        os.remove(_FAN_NOW)
+    except OSError:
+        pass
     fans.set_auto()
-    _write_fan_state(None)
 
 
 def _pid_from(pidfile: str) -> int | None:
@@ -299,7 +341,8 @@ def run_guard() -> int:
 
     failures = 0
     try:
-        while fan_state().get("mode") == "manual":
+        while fan_state().get("mode") in ("manual", "curve"):
+            state = fan_state()
             try:
                 temp = max_temperature(fans)
                 failures = 0
@@ -316,7 +359,27 @@ def run_guard() -> int:
                     f"Temperature reached {temp:.0f} C while fans were set manually.",
                 )
                 break
+            if state.get("mode") == "curve":
+                # The state file is the source of truth: a new curve (or a scene change) may have
+                # set the fans since our last pass, and we must continue from there.
+                applied = state.get("percent")
+                duty = curves.next_duty(state.get("points"), temp, applied)
+                if duty is not None and fan_state().get("mode") == "curve":   # still wanted?
+                    try:
+                        fans.set_percent(duty)
+                    except HardwareError:
+                        failures += 1
+                        if failures >= 3:
+                            break
+                    else:
+                        _write_fan_now(duty)
             time.sleep(GUARD_INTERVAL_S)
+        if fan_state().get("mode") == "auto":
+            # Auto was requested while we were mid-write: the last word is always "auto".
+            try:
+                fans.set_auto()
+            except HardwareError:
+                pass
     finally:
         try:
             os.remove(_GUARD_PID)

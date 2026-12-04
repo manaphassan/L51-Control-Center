@@ -50,6 +50,8 @@ BUS_VIRTUAL = 0x06
 
 RUNTIME = control._RUNTIME_DIR
 PID_FILE = os.path.join(RUNTIME, "hotkeys.pid")
+GAMEMODE_FILE = os.path.join(RUNTIME, "gamemode")
+META_KEYS = ("KEY_LEFTMETA", "KEY_RIGHTMETA")
 LEARN_REQUEST = os.path.join(RUNTIME, "hotkey-learn.request")
 LEARN_RESULT = os.path.join(RUNTIME, "hotkey-learn.result")
 
@@ -59,6 +61,12 @@ LEARN_RESULT = os.path.join(RUNTIME, "hotkey-learn.result")
 DEFAULT_BINDINGS = {
     "fn+alt+KEY_SPACE": "open_app",
     "fn+KEY_GRAVE": "media_play_pause",
+    "fn+KEY_B": "boost_toggle",
+    "fn+KEY_G": "game_mode_toggle",
+    "fn+KEY_1": "scene:gaming",
+    "fn+KEY_2": "scene:work",
+    "fn+KEY_3": "scene:night",
+    "fn+KEY_4": "scene:stream",
     "KEY_KBDILLUMTOGGLE": "kbd_toggle",
     "KEY_KBDILLUMUP": "kbd_up",
     "KEY_KBDILLUMDOWN": "kbd_down",
@@ -225,6 +233,7 @@ class _Source:
     held_mods: dict = field(default_factory=dict)   # code -> modifier name, currently held
     pending_mods: list = field(default_factory=list)  # held but not forwarded yet
     swallowed_mods: set = field(default_factory=set)  # part of a handled chord: drop their release
+    permanent: bool = False                          # game mode: keep the grab after Fn is released
 
 
 class HotkeyService:
@@ -256,6 +265,7 @@ class HotkeyService:
 
     def close(self) -> None:
         for src in self.sources.values():
+            src.permanent = False
             try:
                 self._grab(src, False)
                 src.vk.close()
@@ -280,6 +290,17 @@ class HotkeyService:
             self._reset_after_grab(src)
 
     @staticmethod
+    def _reset_chord_state(src: _Source) -> None:
+        """Drop pending chord bookkeeping but keep the grab (game mode)."""
+        for code in list(src.pending_mods):
+            src.vk.key(code, 1)
+            src.vk.key(code, 0)
+        src.pending_mods.clear()
+        src.held_mods.clear()
+        src.swallowed_mods.clear()
+        src.consumed.clear()
+
+    @staticmethod
     def _reset_after_grab(src: _Source) -> None:
         src.vk.release_all()   # never leave a forwarded key stuck down
         src.consumed.clear()
@@ -294,6 +315,20 @@ class HotkeyService:
             return any(buf)
         except OSError:
             return True   # unknown: be safe and do not grab
+
+    def _follow_game_mode(self) -> None:
+        want = os.path.exists(GAMEMODE_FILE)
+        for src in self.sources.values():
+            if src.spec.role != "chord":
+                continue
+            if want and not src.permanent:
+                if src.grabbed or not self._any_key_held(src):
+                    self._grab(src, True)
+                    src.permanent = src.grabbed
+            elif not want and src.permanent:
+                src.permanent = False
+                if not src.fn_down:
+                    self._grab(src, False)
 
     # ---------------------------------------------------------------- events
     def run(self) -> int:
@@ -348,11 +383,14 @@ class HotkeyService:
             src.fn_since = time.monotonic()
             # Only take over for a clean chord: with other keys held the compositor would
             # miss their releases.
-            if not self._any_key_held(src):
+            if not src.grabbed and not self._any_key_held(src):
                 self._grab(src, True)
         else:
             src.fn_down = False
-            self._grab(src, False)
+            if not src.permanent:
+                self._grab(src, False)
+            else:
+                self._reset_chord_state(src)
 
     def _lookup(self, src: _Source, code: int) -> tuple[str, str] | None:
         name = KEY_NAMES.get(code)
@@ -395,6 +433,12 @@ class HotkeyService:
 
     def _key(self, src: _Source, code: int, value: int) -> None:
         name = KEY_NAMES.get(code, str(code))
+        if src.permanent and name in META_KEYS:
+            return                                   # game mode: the Windows key does nothing
+        if src.permanent and not src.fn_down and src.spec.role == "chord":
+            src.vk.key(code, value)                  # game mode without Fn: plain pass-through
+            src.dirty = True
+            return
         mod = MOD_NAMES.get(name) if src.spec.role == "chord" else None
         if mod:
             self._modifier(src, code, mod, value)
@@ -455,6 +499,7 @@ class HotkeyService:
                 # lost a release scancode: reset and give the keyboard back
                 src.fn_down = False
                 self._grab(src, False)
+        self._follow_game_mode()
         try:
             mtime = os.stat(control._CONFIG_FILE).st_mtime
         except OSError:

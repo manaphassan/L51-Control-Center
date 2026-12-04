@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from . import control
+from . import control, scenes
 from .effects import EFFECTS
 from .hw import COLORS, Fans, HardwareError, Keyboard
 from .power import PROFILES, Power
@@ -217,6 +218,45 @@ def mute_toggle() -> str:
     return "Mute toggled"
 
 
+def boost_toggle_action() -> str:
+    on, problems = scenes.boost_toggle()
+    if on:
+        return "Boost on: performance power, fans maximum" + (f" ({problems[0]})" if problems else "")
+    return "Boost off: settings restored"
+
+
+def scene_action(key: str) -> Callable[[], str]:
+    def run() -> str:
+        problems = scenes.apply_scene(key)
+        title = scenes.load_scenes().get(key, {}).get("title", key)
+        return f"Scene: {title}" + (f" ({problems[0]})" if problems else "")
+
+    return run
+
+
+def scene_next() -> str:
+    keys = list(scenes.load_scenes())
+    cur = scenes.active_scene()
+    key = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else keys[0]
+    return scene_action(key)()
+
+
+GAMEMODE_FILE = os.path.join(control._RUNTIME_DIR, "gamemode")
+
+
+def game_mode_on() -> bool:
+    return os.path.exists(GAMEMODE_FILE)
+
+
+def game_mode_toggle() -> str:
+    os.makedirs(os.path.dirname(GAMEMODE_FILE), exist_ok=True)
+    if game_mode_on():
+        os.remove(GAMEMODE_FILE)
+        return "Game mode off: Windows key enabled"
+    open(GAMEMODE_FILE, "w").close()
+    return "Game mode on: Windows key disabled"
+
+
 ACTIONS: dict[str, Action] = {}
 
 
@@ -226,7 +266,7 @@ def _add(key: str, label: str, fn: Callable[[], str], repeat: bool = False) -> N
 
 _add("none", "Do nothing (pass through)", lambda: "")
 _add("open_app", "Open L51 Control Center", open_app)
-for _page, _title in (("dashboard", "Dashboard"), ("keyboard", "Keyboard"), ("fans", "Fans"), ("power", "Power")):
+for _page, _title in (("dashboard", "Dashboard"), ("scenes", "Scenes"), ("keyboard", "Keyboard"), ("fans", "Fans"), ("power", "Power"), ("hotkeys", "Hotkeys"), ("health", "Health")):
     _add(f"open_{_page}", f"Open {_title} page", open_page(_page))
 _add("media_play_pause", "Media: play / pause", media("PlayPause"))
 _add("media_next", "Media: next track", media("Next"))
@@ -247,11 +287,22 @@ for _p, (_t, _s, _x) in PROFILES.items():
     _add(f"power_{_p}", f"CPU power: {_t}", power_profile(_p))
 _add("power_next", "CPU power: next profile", power_next)
 _add("turbo_toggle", "CPU turbo on / off", turbo_toggle)
+_add("boost_toggle", "Boost on / off (performance + max fans)", boost_toggle_action)
+_add("game_mode_toggle", "Game mode on / off (Windows key off)", game_mode_toggle)
+_add("scene_next", "Scene: next", scene_next)
+
+
+def all_actions() -> dict[str, Action]:
+    """Built-in actions plus one `scene:<key>` action per saved scene."""
+    acts = dict(ACTIONS)
+    for key, scene in scenes.load_scenes().items():
+        acts[f"scene:{key}"] = Action(f"scene:{key}", f"Scene: {scene.get('title', key)}", scene_action(key))
+    return acts
 
 
 def run_action(key: str) -> None:
     """Run an action by key and show its result; errors are shown instead of raised."""
-    action = ACTIONS.get(key)
+    action = all_actions().get(key)
     if action is None or key == "none":
         return
     try:
