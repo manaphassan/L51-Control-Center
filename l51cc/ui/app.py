@@ -14,8 +14,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .. import control, hotkeys  # noqa: E402
-from ..actions import ACTIONS  # noqa: E402
+from .. import control, hotkeys, scenes  # noqa: E402
+from ..actions import all_actions, game_mode_on, game_mode_toggle  # noqa: E402
+from ..telemetry import Sampler, read_session  # noqa: E402
 from ..effects import EFFECTS, MUSIC_EFFECTS, REACTIVE_EFFECTS  # noqa: E402
 from ..keypos import read_ripples  # noqa: E402
 from ..hw import COLORS, FAN_MIN_PERCENT, Fans, HardwareError, Keyboard, cpu_package_temp  # noqa: E402
@@ -29,7 +30,13 @@ from ..power import (  # noqa: E402
     Power,
     cpu_freq_mhz,
 )
+from .curve_editor import CurveEditor  # noqa: E402
+from .health_page import HealthPage  # noqa: E402
+from .onboarding import present_onboarding  # noqa: E402
+from .scenes_page import ScenesPage  # noqa: E402
+from .thumbnails import EffectTile, ThumbnailClock, set_reduce_motion  # noqa: E402
 from .widgets import ACCENT, Gauge, KeyboardPreview, Sparkline, Swatch, heat_color  # noqa: E402
+from .. import curves  # noqa: E402
 
 APP_ID = "io.github.manaphassan.L51ControlCenter"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,16 +51,21 @@ FAN_PRESETS = [30, 50, 70, 100]
 
 PAGES = [
     ("dashboard", "Dashboard", "l51-dashboard-symbolic"),
+    ("scenes", "Scenes", "l51-scenes-symbolic"),
     ("keyboard", "Keyboard", "l51-keyboard-symbolic"),
     ("fans", "Fans", "l51-fan-symbolic"),
     ("power", "Power", "l51-bolt-symbolic"),
     ("hotkeys", "Hotkeys", "l51-keys-symbolic"),
+    ("health", "Health", "l51-health-symbolic"),
 ]
 
 # keys that always get a row, even before they are customised
 KNOWN_BINDINGS = [
     "fn+alt+KEY_SPACE",
     "fn+KEY_GRAVE",
+    "fn+KEY_B",
+    "fn+KEY_G",
+    *[f"fn+KEY_{i}" for i in range(1, 5)],
     *[f"fn+KEY_F{i}" for i in range(1, 13)],
     "KEY_KBDILLUMTOGGLE",
     "KEY_KBDILLUMUP",
@@ -136,6 +148,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.power = Power()
         self.power_ok = self.power.available()
         self.cpuload = CpuLoad()
+        self.sampler = Sampler()
 
         self._syncing = False
         self._touched = 0.0
@@ -152,16 +165,32 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.add_named(_page(self._build_dashboard()), "dashboard")
+        self.scenes_page = ScenesPage(self.toast, self.on_scenes_changed)
+        self.stack.add_named(_page(self.scenes_page), "scenes")
         self.stack.add_named(_page(self._build_keyboard()), "keyboard")
         self.stack.add_named(_page(self._build_fans()), "fans")
         self.stack.add_named(_page(self._build_power()), "power")
         self.stack.add_named(_page(self._build_hotkeys()), "hotkeys")
+        self.stack.add_named(_page(HealthPage(self.toast)), "health")
 
         self._build_shell()
         self.sync_from_state(force=True)
         self._tick()
         GLib.timeout_add(1000, self._tick)
         GLib.timeout_add(50, self._tick_preview)
+        GLib.idle_add(self._maybe_onboard)
+
+    def _maybe_onboard(self) -> bool:
+        if not control.load_config().get("onboarded"):
+            present_onboarding(self, lambda: control.save_config(onboarded=True))
+        return False
+
+    def on_scenes_changed(self) -> None:
+        """Scenes were added / edited / applied: refresh everything that lists them."""
+        self._fill_scene_tiles()
+        self.scenes_page.refresh()
+        self._refresh_hotkey_actions()
+        self.sync_from_state(force=True)
 
     # ------------------------------------------------------------------ shell
     def _build_shell(self) -> None:
@@ -176,10 +205,27 @@ class MainWindow(Adw.ApplicationWindow):
         side_head.set_show_end_title_buttons(False)
         side_menu = Gtk.MenuButton(icon_name="open-menu-symbolic")
         pop = Gtk.Popover()
+        pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pbox.set_margin_top(6)
+        pbox.set_margin_bottom(6)
+        pbox.set_margin_start(6)
+        pbox.set_margin_end(6)
+        cfg = control.load_config()
+        self.pref_motion = Gtk.CheckButton(label="Reduce motion")
+        self.pref_motion.set_active(bool(cfg.get("ui_reduce_motion")))
+        self.pref_motion.connect("toggled", self._on_pref_motion)
+        self.pref_accent = Gtk.CheckButton(label="Use system accent colour")
+        self.pref_accent.set_active(bool(cfg.get("ui_system_accent")))
+        self.pref_accent.connect("toggled", self._on_pref_accent)
+        tour_btn = Gtk.Button(label="Replay welcome tour")
+        tour_btn.add_css_class("flat")
+        tour_btn.connect("clicked", lambda *_: (pop.popdown(), present_onboarding(self, lambda: control.save_config(onboarded=True))))
         about_btn = Gtk.Button(label="About")
         about_btn.add_css_class("flat")
         about_btn.connect("clicked", self._show_about)
-        pop.set_child(about_btn)
+        for w in (self.pref_motion, self.pref_accent, Gtk.Separator(), tour_btn, about_btn):
+            pbox.append(w)
+        pop.set_child(pbox)
         side_menu.set_popover(pop)
         side_head.pack_end(side_menu)
 
@@ -231,6 +277,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.content_page.set_title(title)
         self.content_title.set_title(title)
         self.split.set_show_content(True)
+        self._update_thumb_clock()
 
     def go_to(self, name: str) -> None:
         for i, (n, _t, _ic) in enumerate(PAGES):
@@ -254,9 +301,58 @@ class MainWindow(Adw.ApplicationWindow):
     def _touch(self) -> None:
         self._touched = time.monotonic()
 
+    def _on_pref_motion(self, btn) -> None:
+        on = btn.get_active()
+        control.save_config(ui_reduce_motion=on)
+        apply_motion_preference(on)
+
+    def _on_pref_accent(self, btn) -> None:
+        on = btn.get_active()
+        control.save_config(ui_system_accent=on)
+        apply_brand(not on)
+
     # -------------------------------------------------------------- dashboard
     def _build_dashboard(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+
+        # --- status line + quick actions
+        top = Gtk.Box(spacing=12)
+        self.d_status_chip = _label("Running free", "status-chip")
+        self.d_status_chip.set_valign(Gtk.Align.CENTER)
+        top.append(self.d_status_chip)
+        self.d_status_sub = _label("", ["sub", "numeric"])
+        self.d_status_sub.set_valign(Gtk.Align.CENTER)
+        self.d_status_sub.set_hexpand(True)
+        top.append(self.d_status_sub)
+
+        gm = Gtk.Box(spacing=8)
+        gm.set_valign(Gtk.Align.CENTER)
+        gm.append(_label("Game mode", "sub"))
+        self.game_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.game_switch.set_tooltip_text("Turns the Windows key off so it cannot pull you out of a game")
+        self.game_switch.connect("state-set", self._on_game_mode)
+        gm.append(self.game_switch)
+        top.append(gm)
+
+        self.boost_btn = Gtk.ToggleButton()
+        self.boost_btn.add_css_class("boost-btn")
+        bbox = Gtk.Box(spacing=8)
+        bbox.append(Gtk.Image.new_from_icon_name("l51-speed-symbolic"))
+        bbox.append(Gtk.Label(label="Boost"))
+        self.boost_btn.set_child(bbox)
+        self.boost_btn.set_tooltip_text("Performance power and fans at maximum. Press again to undo. (Fn + B)")
+        self.boost_btn.connect("toggled", self._on_boost)
+        top.append(self.boost_btn)
+        root.append(top)
+
+        # --- scenes
+        self.d_scene_flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True)
+        self.d_scene_flow.set_min_children_per_line(2)
+        self.d_scene_flow.set_max_children_per_line(4)
+        self.d_scene_flow.set_row_spacing(12)
+        self.d_scene_flow.set_column_spacing(12)
+        root.append(self.d_scene_flow)
+        self._fill_scene_tiles()
 
         grid = Gtk.Grid(column_spacing=14, row_spacing=14, column_homogeneous=True)
         root.append(grid)
@@ -332,7 +428,82 @@ class MainWindow(Adw.ApplicationWindow):
             self.d_profile_btns[key] = b
         body.append(chips)
         grid.attach(card, 2, 1, 1, 1)
+
+        # Session summary (recorded by the tray)
+        card, body = _card("This session", "l51-health-symbolic")
+        stats = Gtk.Grid(column_spacing=24, row_spacing=2, column_homogeneous=True)
+        self.d_session: dict[str, Gtk.Label] = {}
+        for i, (key, title) in enumerate((
+            ("temp_peak", "Peak temperature"), ("fan_avg", "Average fan"),
+            ("throttle_events", "Throttle events"), ("limited_minutes", "Power-limited"), ("minutes", "Recorded"),
+        )):
+            stats.attach(_label("-", ["hero-title", "numeric"]), i, 0, 1, 1)
+            stats.attach(_label(title, "sub"), i, 1, 1, 1)
+            self.d_session[key] = stats.get_child_at(i, 0)
+        body.append(stats)
+        self.d_session_note = _label("", "sub", wrap=True)
+        body.append(self.d_session_note)
+        grid.attach(card, 0, 2, 3, 1)
         return root
+
+    # --- scenes on the dashboard
+    def _fill_scene_tiles(self) -> None:
+        flow = self.d_scene_flow
+        child = flow.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            flow.remove(child)
+            child = nxt
+        self.d_scene_btns: dict[str, Gtk.ToggleButton] = {}
+        first = None
+        for key, scene in scenes.load_scenes().items():
+            btn = Gtk.ToggleButton()
+            btn.add_css_class("scene-tile")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            inner.set_halign(Gtk.Align.START)
+            head = Gtk.Box(spacing=8)
+            head.append(Gtk.Image.new_from_icon_name(scene.get("icon", "l51-star-symbolic")))
+            head.append(_label(scene.get("title", key), "scene-title"))
+            inner.append(head)
+            inner.append(_label(scene.get("subtitle", ""), "sub", wrap=True))
+            btn.set_child(inner)
+            if first is None:
+                first = btn
+            else:
+                btn.set_group(first)
+            btn.connect("clicked", self._on_scene_clicked, key)
+            flow.append(btn)
+            self.d_scene_btns[key] = btn
+        self.d_scene_none = Gtk.ToggleButton()
+        if first is not None:
+            self.d_scene_none.set_group(first)
+
+    def _on_scene_clicked(self, _btn, key: str) -> None:
+        self._touch()
+        problems = scenes.apply_scene(key)
+        title = scenes.load_scenes().get(key, {}).get("title", key)
+        self.toast(f"{title} on" + (f" ({problems[0]})" if problems else ""))
+        self.sync_from_state(force=True)
+        self.scenes_page.refresh()
+
+    def _on_boost(self, btn: Gtk.ToggleButton) -> None:
+        if self._syncing:
+            return
+        self._touch()
+        if btn.get_active() != scenes.boost_active():
+            on, problems = scenes.boost_toggle()
+            self.toast("Boost on" + (f" ({problems[0]})" if problems else "") if on else "Boost off: settings restored")
+        self.sync_from_state(force=True)
+
+    def _on_game_mode(self, _sw, state: bool) -> bool:
+        if self._syncing:
+            return False
+        if state != game_mode_on():
+            game_mode_toggle()
+            if state and not hotkeys.service_running():
+                hotkeys.ensure_service()
+            self.toast("Game mode on: Windows key disabled" if state else "Game mode off")
+        return False
 
     def _led_source(self) -> tuple[tuple[int, int, int], float]:
         if not self.kbd.available:
@@ -425,34 +596,29 @@ class MainWindow(Adw.ApplicationWindow):
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), self._sat_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
-        root.append(light)
+        self.k_light_group = light
 
         anim = Adw.PreferencesGroup(title="Animation")
-        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, min_children_per_line=2)
-        flow.set_row_spacing(8)
-        flow.set_column_spacing(8)
-        flow.set_homogeneous(False)
-        self.k_effect_btns: dict[str, Gtk.ToggleButton] = {}
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True)
+        flow.set_min_children_per_line(2)
+        flow.set_max_children_per_line(5)
+        flow.set_row_spacing(10)
+        flow.set_column_spacing(10)
+        self.k_effect_btns: dict[str, EffectTile] = {}
         first = None
         for key, label in EFFECTS.items():
-            b = Gtk.ToggleButton()
-            b.add_css_class("chip")
-            box = Gtk.Box(spacing=6)
-            if key in MUSIC_EFFECTS:
-                box.append(Gtk.Image.new_from_icon_name("l51-music-symbolic"))
-            elif key in REACTIVE_EFFECTS:
-                box.append(Gtk.Image.new_from_icon_name("l51-keys-symbolic"))
-            box.append(Gtk.Label(label=label))
-            b.set_child(box)
+            tile = EffectTile(key, label)
             if first is None:
-                first = b
+                first = tile
             else:
-                b.set_group(first)
-            b.connect("toggled", self._on_effect, key)
-            flow.append(b)
-            self.k_effect_btns[key] = b
+                tile.set_group(first)
+            tile.connect("toggled", self._on_effect, key)
+            flow.append(tile)
+            self.k_effect_btns[key] = tile
         chips_row = Adw.PreferencesRow()
         chips_box = Gtk.Box(margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        chips_box.set_hexpand(True)
+        flow.set_hexpand(True)
         chips_box.append(flow)
         chips_row.set_child(chips_box)
         chips_row.set_activatable(False)
@@ -475,8 +641,34 @@ class MainWindow(Adw.ApplicationWindow):
         self.k_music_hint.set_margin_top(8)
         self.k_music_hint.set_visible(False)
         anim.add(self.k_music_hint)
-        root.append(anim)
+        self.k_anim_group = anim
+
+        # Light / Animation tabs under the preview
+        self.k_tabs = Adw.ToggleGroup()
+        self.k_tabs.add(Adw.Toggle(label="Light", name="light"))
+        self.k_tabs.add(Adw.Toggle(label="Animation", name="anim"))
+        self.k_tabs.set_active_name("light")
+        self.k_tabs.set_halign(Gtk.Align.CENTER)
+        self.k_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.k_stack.add_named(self.k_light_group, "light")
+        self.k_stack.add_named(self.k_anim_group, "anim")
+        self.k_tabs.connect("notify::active-name", self._on_kbd_tab)
+        root.append(self.k_tabs)
+        root.append(self.k_stack)
         return root
+
+    def _on_kbd_tab(self, group, _p) -> None:
+        self.k_stack.set_visible_child_name(group.get_active_name() or "light")
+        self._update_thumb_clock()
+
+    def _update_thumb_clock(self) -> None:
+        on_page = self.stack.get_visible_child_name() == "keyboard"
+        on_tab = hasattr(self, "k_tabs") and self.k_tabs.get_active_name() == "anim"
+        ThumbnailClock.set_running(bool(on_page and on_tab and self.get_visible()))
+
+    def _tint_tiles(self, rgb) -> None:
+        for tile in getattr(self, "k_effect_btns", {}).values():
+            tile.set_color(tuple(rgb))
 
     def _queue_led(self, **changes) -> None:
         self._touch()
@@ -508,6 +700,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._queue_led(color=self._current_rgb())
 
     def _update_color_labels(self) -> None:
+        self._tint_tiles(self._current_rgb())
         self.k_hue_lbl.set_text(f"{round(self.k_hue.get_value())}°")
         self.k_sat_lbl.set_text(f"{round(self.k_sat.get_value())}%")
         pure = tuple(round(c * 255) for c in colorsys.hsv_to_rgb(self.k_hue.get_value() / 360, 1, 1))
@@ -585,10 +778,11 @@ class MainWindow(Adw.ApplicationWindow):
         root.append(card)
 
         group = Adw.PreferencesGroup(title="Control")
-        mode_row = Adw.ActionRow(title="Mode", subtitle="Automatic uses the firmware fan curve")
+        mode_row = Adw.ActionRow(title="Mode", subtitle="Auto: firmware · Manual: fixed speed · Curve: your temperature curve")
         self.f_mode = Adw.ToggleGroup()
         self.f_mode.add(Adw.Toggle(label="Auto", name="auto"))
         self.f_mode.add(Adw.Toggle(label="Manual", name="manual"))
+        self.f_mode.add(Adw.Toggle(label="Curve", name="curve"))
         self.f_mode.set_valign(Gtk.Align.CENTER)
         self.f_mode.connect("notify::active-name", self._on_fan_mode)
         mode_row.add_suffix(self.f_mode)
@@ -617,6 +811,22 @@ class MainWindow(Adw.ApplicationWindow):
         group.add(preset_row)
         root.append(group)
 
+        # temperature -> speed curve
+        self.f_curve_card, body = _card("Fan curve", "l51-fan-symbolic")
+        chips = Gtk.Box(spacing=6)
+        for name in curves.PRESETS:
+            b = Gtk.Button(label=name.capitalize())
+            b.add_css_class("chip")
+            b.connect("clicked", self._on_curve_preset, name)
+            chips.append(b)
+        body.append(chips)
+        self.f_curve = CurveEditor(control.fan_curve_points(), on_change=self._on_curve_changed)
+        body.append(self.f_curve)
+        body.append(_label(
+            "Drag points to shape the curve, click the line to add one, right-click a point to remove it. "
+            "Fans speed up immediately when it gets hot and slow down gently.", "sub", wrap=True))
+        root.append(self.f_curve_card)
+
         note = _label(
             f"Safety: fans go back to Auto if any temperature reaches {control.GUARD_TEMP_C} °C, "
             "when you log out, or when the guard is stopped. Minimum manual speed is "
@@ -628,13 +838,25 @@ class MainWindow(Adw.ApplicationWindow):
         return root
 
     def _on_fan_mode(self, group, _p) -> None:
-        manual = group.get_active_name() == "manual"
+        name = group.get_active_name()
+        manual = name == "manual"
         self.f_speed_row.set_sensitive(manual)
         self.f_preset_row.set_sensitive(manual)
+        self.f_curve_card.set_visible(name == "curve")
         if self._syncing:
             return
         self._touch()
         self._schedule_fan()
+
+    def _on_curve_preset(self, _btn, name: str) -> None:
+        self.f_curve.set_points(curves.PRESETS[name])
+        self._on_curve_changed(curves.PRESETS[name])
+
+    def _on_curve_changed(self, points) -> None:
+        self._touch()
+        control.save_config(fan_curve=[list(p) for p in points])
+        if self.f_mode.get_active_name() == "curve":
+            self._schedule_fan()
 
     def _on_fan_speed(self, scale) -> None:
         self.f_speed_lbl.set_text(f"{int(scale.get_value())}%")
@@ -653,8 +875,11 @@ class MainWindow(Adw.ApplicationWindow):
     def _apply_fan(self) -> bool:
         self._fan_flush = 0
         try:
-            if self.f_mode.get_active_name() == "manual":
+            mode = self.f_mode.get_active_name()
+            if mode == "manual":
                 control.set_fan_manual(self.fans, int(self.f_speed.get_value()))
+            elif mode == "curve":
+                control.set_fan_curve(self.fans, self.f_curve.get_points())
             else:
                 control.set_fan_auto(self.fans)
         except HardwareError as exc:
@@ -800,7 +1025,8 @@ class MainWindow(Adw.ApplicationWindow):
     # ---------------------------------------------------------------- hotkeys
     def _build_hotkeys(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        self._action_keys = list(ACTIONS)
+        self._hk_actions = all_actions()
+        self._action_keys = list(self._hk_actions)
         self._hk_rows: dict[str, Adw.ComboRow] = {}
         self._hk_learn_timer = 0
 
@@ -838,7 +1064,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._hk_rows.clear()
         table = hotkeys.bindings()
         ids = list(KNOWN_BINDINGS) + [b for b in table if b not in KNOWN_BINDINGS]
-        labels = Gtk.StringList.new([ACTIONS[k].label for k in self._action_keys])
+        labels = Gtk.StringList.new([self._hk_actions[k].label for k in self._action_keys])
         for bid in ids:
             row = Adw.ComboRow(title=hotkeys.friendly_name(bid), subtitle=bid.replace("KEY_", "").replace("+", " + "))
             row.set_model(labels)
@@ -853,6 +1079,12 @@ class MainWindow(Adw.ApplicationWindow):
                 row.add_suffix(rm)
             (self.hk_group if bid.startswith("fn+") else self.hk_special).add(row)
             self._hk_rows[bid] = row
+
+    def _refresh_hotkey_actions(self) -> None:
+        if hasattr(self, "hk_group"):
+            self._hk_actions = all_actions()
+            self._action_keys = list(self._hk_actions)
+            self._hk_fill()
 
     def _on_hk_action(self, row: Adw.ComboRow, _p, bid: str) -> None:
         action = self._action_keys[row.get_selected()]
@@ -945,16 +1177,30 @@ class MainWindow(Adw.ApplicationWindow):
 
             if self.fans_ok and hasattr(self, "f_mode"):
                 fs = control.fan_state()
-                manual = fs["mode"] == "manual"
-                if (self.f_mode.get_active_name() == "manual") != manual:
-                    self.f_mode.set_active_name("manual" if manual else "auto")
-                if manual and int(self.f_speed.get_value()) != fs["percent"]:
+                mode = fs["mode"]
+                manual = mode == "manual"
+                if self.f_mode.get_active_name() != mode:
+                    self.f_mode.set_active_name(mode)
+                if mode in ("manual", "curve") and int(self.f_speed.get_value()) != fs.get("percent", 0) and manual:
                     self.f_speed.set_value(fs["percent"])
-                elif not manual and not self._fan_flush and self.f_speed.get_value() < FAN_MIN_PERCENT + 1:
+                elif mode == "auto" and not self._fan_flush and self.f_speed.get_value() < FAN_MIN_PERCENT + 1:
                     self.f_speed.set_value(60)
+                if mode == "curve" and fs.get("points") and not self._fan_flush:
+                    if [list(p) for p in self.f_curve.get_points()] != [list(p) for p in fs["points"]]:
+                        self.f_curve.set_points(fs["points"])
                 self.f_speed_lbl.set_text(f"{int(self.f_speed.get_value())}%")
                 self.f_speed_row.set_sensitive(manual)
                 self.f_preset_row.set_sensitive(manual)
+                self.f_curve_card.set_visible(mode == "curve")
+
+            # scenes, boost and game mode
+            active = scenes.active_scene()
+            for key, btn in getattr(self, "d_scene_btns", {}).items():
+                btn.set_active(key == active)
+            if active is None and hasattr(self, "d_scene_none"):
+                self.d_scene_none.set_active(True)
+            self.boost_btn.set_active(scenes.boost_active())
+            self.game_switch.set_active(game_mode_on())
 
             if self.power_ok:
                 self._show_power(self.power.read())
@@ -976,9 +1222,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _tick(self) -> bool:
         if not self.get_visible():
             return True
-        cpu = cpu_package_temp()
-        load = self.cpuload.read()
-        freq = cpu_freq_mhz()
+        sample = self.sampler.read()
+        cpu, load = sample.temp, sample.load
         if cpu is not None:
             self.temp_hist.append(cpu)
             self.d_temp.set_text(f"{cpu:.0f}")
@@ -987,8 +1232,23 @@ class MainWindow(Adw.ApplicationWindow):
             self.d_temp_spark.set_data(self.temp_hist, heat_color((cpu - 40) / 55))
         self.load_hist.append(load)
         self.d_load.set_text(f"{load:.0f}")
-        self.d_load_sub.set_text(f"{freq[0] / 1000:.1f} GHz average" if freq else "")
+        bits = []
+        if sample.freq_mhz:
+            bits.append(f"{sample.freq_mhz / 1000:.1f} GHz")
+        if sample.watts is not None:
+            bits.append(f"{sample.watts:.0f} W")
+        self.d_load_sub.set_text(" · ".join(bits))
         self.d_load_spark.set_data(self.load_hist, ACCENT)
+
+        # status chip: why performance is (or is not) limited
+        chip = self.d_status_chip
+        chip.set_text(sample.status)
+        for cls in ("warn", "bad"):
+            chip.remove_css_class(cls)
+        if sample.level != "ok":
+            chip.add_css_class("warn" if sample.level == "warn" else "bad")
+        game = control.load_config().get("auto_game", True)
+        self.d_status_sub.set_text("Game auto-switch on" if game else "")
 
         if self.fans_ok:
             try:
@@ -997,10 +1257,12 @@ class MainWindow(Adw.ApplicationWindow):
                 duty = max((f.duty_percent for f in infos), default=0)
                 self.fan_hist.append(duty)
                 self.d_fan.set_text(f"{duty}")
-                mode = "Auto" if fs["mode"] == "auto" else f"Manual {fs['percent']}%"
+                mode = {"auto": "Auto", "curve": "Curve"}.get(fs["mode"], f"Manual {fs.get('percent', '')}%")
                 ec = max((f.temp_c for f in infos), default=0)
                 self.d_fan_sub.set_text(f"{mode}" + (f" · EC {ec} °C" if ec else ""))
                 self.d_fan_spark.set_data(self.fan_hist, heat_color(duty / 100))
+                if hasattr(self, "f_curve"):
+                    self.f_curve.set_live(cpu, duty if fs["mode"] != "auto" else None)
                 if hasattr(self, "f_gauges"):
                     for i, g in enumerate(self.f_gauges[:2]):
                         if i < len(infos):
@@ -1016,8 +1278,43 @@ class MainWindow(Adw.ApplicationWindow):
             self.d_fan.set_text("-")
             self.d_fan_sub.set_text("Drivers not loaded")
 
+        # session summary recorded by the tray
+        sess = read_session()
+        if sess:
+            self.d_session["temp_peak"].set_text(f"{sess['temp_peak']:.0f} °C")
+            self.d_session["fan_avg"].set_text(f"{sess['fan_avg']}%" if sess.get("fan_avg") is not None else "-")
+            self.d_session["throttle_events"].set_text(str(sess["throttle_events"]))
+            self.d_session["limited_minutes"].set_text(f"{sess['limited_minutes']:.0f} min")
+            self.d_session["minutes"].set_text(f"{sess['minutes']:.0f} min")
+            self.d_session_note.set_text(
+                "Thermal throttling happened during this session. Lower the power limit or raise the fan curve."
+                if sess["throttle_events"] else "")
+        else:
+            self.d_session_note.set_text("Start the tray (l51cc tray) to record session statistics.")
+
         self.sync_from_state()
         return True
+
+
+_BRAND: Gtk.CssProvider | None = None
+
+
+def apply_brand(on: bool) -> None:
+    """Install (or remove) the signature violet accent."""
+    global _BRAND
+    display = Gdk.Display.get_default()
+    if _BRAND is not None:
+        Gtk.StyleContext.remove_provider_for_display(display, _BRAND)
+        _BRAND = None
+    if on:
+        _BRAND = Gtk.CssProvider()
+        _BRAND.load_from_path(os.path.join(HERE, "brand.css"))
+        Gtk.StyleContext.add_provider_for_display(display, _BRAND, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def apply_motion_preference(reduce: bool) -> None:
+    set_reduce_motion(reduce)
+    Gtk.Settings.get_default().set_property("gtk-enable-animations", not reduce)
 
 
 class L51App(Adw.Application):
@@ -1038,6 +1335,9 @@ class L51App(Adw.Application):
         provider.load_from_path(os.path.join(HERE, "style.css"))
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         Gtk.Window.set_default_icon_name("l51cc")
+        cfg = control.load_config()
+        apply_brand(not cfg.get("ui_system_accent", False))
+        apply_motion_preference(bool(cfg.get("ui_reduce_motion", False)))
         self.set_accels_for_action("window.close", ["<Primary>w", "<Primary>q"])
         for i, (name, _t, _i) in enumerate(PAGES, start=1):
             self.set_accels_for_action(f"app.show-page('{name}')", [f"<Alt>{i}"])
