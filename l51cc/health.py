@@ -240,15 +240,6 @@ def _check_music() -> Check:
     return Check("music", title, WARN, "Install pulseaudio-utils (parec) for music-reactive lighting.")
 
 
-def _check_secure_boot(sb: bool | None) -> Check:
-    title = "Secure Boot"
-    if sb is None:
-        return Check("secureboot", title, INFO, "State could not be determined.")
-    if sb:
-        return Check("secureboot", title, INFO, "On. The installer signs the drivers for it.")
-    return Check("secureboot", title, INFO, "Off. Drivers load without signing.")
-
-
 def _huion_devices() -> dict[str, bool]:
     """Connected Huion devices that need the switcher: {product id: already in tablet mode}.
 
@@ -294,6 +285,15 @@ def _check_huion() -> Check | None:
     return Check("huion", title, OK, f"{names} is in tablet mode (pad buttons and dial available).")
 
 
+def _check_secure_boot(sb: bool | None) -> Check:
+    title = "Secure Boot"
+    if sb is None:
+        return Check("secureboot", title, INFO, "State could not be determined.")
+    if sb:
+        return Check("secureboot", title, INFO, "On. The installer signs the drivers for it.")
+    return Check("secureboot", title, INFO, "Off. Drivers load without signing.")
+
+
 def _safe(fn: Callable[..., Check | None], ident: str, title: str, *args) -> Check | None:
     try:
         return fn(*args)
@@ -316,8 +316,8 @@ def run_checks() -> list[Check]:
         _safe(_check_uinput, "uinput", "Virtual keyboard access"),
         _safe(_check_tray, "tray", "Tray icon"),
         _safe(_check_rebuild, "rebuild", "Automatic driver rebuild"),
-        _safe(_check_huion, "huion", "Huion tablet mode"),
         _safe(_check_music, "music", "Music capture"),
+        _safe(_check_huion, "huion", "Huion tablet mode"),
         _safe(_check_secure_boot, "secureboot", "Secure Boot", sb),
     ]
     return [c for c in checks if c is not None]

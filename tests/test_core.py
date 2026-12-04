@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from l51cc import curves, gamedetect, hotkeys, telemetry  # noqa: E402
+from l51cc import curves, gamedetect, health, hotkeys, telemetry  # noqa: E402
 from l51cc.keynames import KEY_CODES  # noqa: E402
 
 FAILURES: list[str] = []
@@ -115,6 +115,30 @@ def test_game_mode_off_releases() -> None:
     hotkeys.GAMEMODE_FILE = "/nonexistent/l51-gamemode"
     svc._follow_game_mode()
     check("leaving game mode drops the grab", not src.grabbed and not src.permanent, (src.grabbed, src.permanent))
+
+
+def test_huion_check() -> None:
+    real = (health._huion_devices, health.HUION_SWITCHER, health.shutil.which)
+    try:
+        health._huion_devices = lambda: {}
+        check("no Huion device means no row", health._check_huion() is None)
+
+        health._huion_devices = lambda: {"00000069": False}
+        health.HUION_SWITCHER = "/nonexistent/huion-switcher"
+        health.shutil.which = lambda name: "/usr/bin/dnf" if name == "dnf" else None
+        c = health._check_huion()
+        check("missing switcher offers the install fix", c.state == health.WARN and c.fix == health.FIX_HUION, c)
+        health.shutil.which = lambda name: None
+        check("no dnf means no one-click fix", health._check_huion().fix is None)
+
+        health.HUION_SWITCHER = os.path.abspath(__file__)          # any existing file
+        c = health._check_huion()
+        check("installed but not switched asks for a replug", c.state == health.WARN and c.fix is None and "again" in c.detail, c)
+
+        health._huion_devices = lambda: {"00000069": True}
+        check("switched device is ok", health._check_huion().state == health.OK)
+    finally:
+        health._huion_devices, health.HUION_SWITCHER, health.shutil.which = real
 
 
 if __name__ == "__main__":
