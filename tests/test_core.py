@@ -37,6 +37,13 @@ def test_curves() -> None:
         check(f"preset {name} is already valid", curves.sanitize(preset) == list(preset), curves.sanitize(preset))
 
 
+def test_guard_in_curve_mode() -> None:
+    pts = curves.PRESETS["quiet"]
+    check("at the guard temperature a curve goes to 100 %, not to firmware auto", curves.duty_for(pts, 85) == 100)
+    check("below the guard the curve decides", curves.duty_for(pts, 50) == round(curves.interpolate(pts, 50)))
+    check("next_duty jumps to 100 % at the guard", curves.next_duty(pts, 90, 40) == 100)
+
+
 def test_smoothing() -> None:
     pts = curves.PRESETS["gaming"]
     check("first duty is applied immediately", curves.next_duty(pts, 60, None) is not None)
@@ -47,7 +54,8 @@ def test_smoothing() -> None:
 
 def test_classify() -> None:
     check("thermal throttling wins when hot", telemetry.classify(95, 100, 45, 45, True)[:2] == ("Thermal throttling", "bad"))
-    check("firmware throttling when cool is not called thermal", telemetry.classify(50, 20, 10, 45, True)[:2] == ("Throttled by firmware", "warn"))
+    check("firmware throttling when busy but cool is not called thermal", telemetry.classify(50, 80, 10, 45, True)[:2] == ("Throttled by firmware", "warn"))
+    check("firmware throttle counter is ignored at idle", telemetry.classify(50, 5, 5, 45, True)[:2] == ("Running free", "ok"))
     status, level, limited = telemetry.classify(80, 95, 44.0, 45, False)
     check("power limited near PL1 under load", limited and level == "warn" and "45 W" in status, status)
     check("light load is never 'limited'", not telemetry.classify(60, 20, 44.0, 45, False)[2])
