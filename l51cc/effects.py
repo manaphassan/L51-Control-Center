@@ -25,9 +25,12 @@ EFFECTS = {
     "random": "Random colours",
     "music": "Music beat (colour shift)",
     "music-pulse": "Music beat (pulse)",
+    "reactive": "Key glow (colour by position)",
+    "reactive-pulse": "Key glow (your colour)",
 }
 
 MUSIC_EFFECTS = ("music", "music-pulse")
+REACTIVE_EFFECTS = ("reactive", "reactive-pulse")
 
 FRAME_S = 0.06
 MUSIC_FRAME_S = 0.03
@@ -127,6 +130,60 @@ class MusicFrames:
         return self.color, brightness, changed
 
 
+def glow_decay_for_speed(speed: int) -> float:
+    """Speed 1..100 -> seconds for a key glow to fade (1.0 s .. 0.12 s)."""
+    speed = max(1, min(100, speed))
+    return 1.0 * (0.12 / 1.0) ** ((speed - 1) / 99)
+
+
+class ReactiveFrames:
+    """Whole-keyboard glow on every key press.
+
+    The backlight has a single zone, so the glow cannot be spatial in hardware. The colour can
+    still depend on where the key is (reactive), and the window preview draws the radial
+    ripple from the real key position (see keypos.py).
+    """
+
+    FLOOR = 0.08
+    MAX_RIPPLES = 12
+
+    def __init__(self) -> None:
+        from .keypos import KeyPresses
+
+        self.keys = KeyPresses()
+        self.pulses: list[float] = []
+        self.ripples: list[tuple[float, float, float]] = []
+        self.color = (255, 255, 255)
+
+    def stop(self) -> None:
+        from .keypos import clear_ripples
+
+        self.keys.close()
+        clear_ripples()
+
+    def frame(self, effect: str, state: dict) -> tuple[tuple[int, int, int], int]:
+        from .keypos import RIPPLE_KEEP_S, publish_ripples
+
+        now, wall = time.monotonic(), time.time()
+        pressed = self.keys.poll()
+        for x, y in pressed:
+            self.pulses.append(now)
+            self.ripples.append((x, y, wall))
+            if effect == "reactive":
+                self.color = _hsv(0.85 * x)          # red on the left through to magenta on the right
+        if effect == "reactive-pulse":
+            self.color = tuple(state["color"])
+        if pressed:
+            self.ripples = [r for r in self.ripples if wall - r[2] < RIPPLE_KEEP_S][-self.MAX_RIPPLES:]
+            publish_ripples(self.ripples)
+
+        decay = glow_decay_for_speed(state["speed"])
+        self.pulses = [t for t in self.pulses if now - t < decay * 6]
+        level = max((math.exp(-(now - t) / decay) for t in self.pulses), default=0.0)
+        brightness = round(state["brightness"] * (self.FLOOR + (1.0 - self.FLOOR) * level))
+        return self.color, brightness
+
+
 def run_animation(pidfile: str, state_file: str) -> int:
     kbd = Keyboard.detect()
     if not kbd.available:
@@ -152,6 +209,7 @@ def run_animation(pidfile: str, state_file: str) -> int:
     last: tuple | None = None
     start = time.monotonic()
     music: MusicFrames | None = None
+    reactive: ReactiveFrames | None = None
     try:
         while running:
             try:
@@ -172,7 +230,17 @@ def run_animation(pidfile: str, state_file: str) -> int:
                 last = None  # force a redraw after any change
 
             assert state is not None
-            if state["effect"] in MUSIC_EFFECTS:
+            if state["effect"] not in REACTIVE_EFFECTS and reactive is not None:
+                reactive.stop()
+                reactive = None
+            if state["effect"] in REACTIVE_EFFECTS:
+                if music is not None:
+                    music.stop()
+                    music = None
+                if reactive is None:
+                    reactive = ReactiveFrames()
+                color, brightness = reactive.frame(state["effect"], state)
+            elif state["effect"] in MUSIC_EFFECTS:
                 if music is None:
                     from .music import AudioCapture
 
@@ -195,10 +263,12 @@ def run_animation(pidfile: str, state_file: str) -> int:
                 except HardwareError:
                     break
                 last = current
-            time.sleep(MUSIC_FRAME_S if music is not None else FRAME_S)
+            time.sleep(MUSIC_FRAME_S if (music is not None or reactive is not None) else FRAME_S)
     finally:
         if music is not None:
             music.stop()
+        if reactive is not None:
+            reactive.stop()
         try:
             os.remove(pidfile)
         except OSError:
