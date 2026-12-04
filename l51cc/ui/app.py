@@ -14,7 +14,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .. import control, hotkeys, scenes  # noqa: E402
+from .. import __version__, control, hotkeys, scenes  # noqa: E402
 from ..actions import all_actions, game_mode_on, game_mode_toggle  # noqa: E402
 from ..telemetry import Sampler, read_session  # noqa: E402
 from ..effects import EFFECTS, MUSIC_EFFECTS, REACTIVE_EFFECTS  # noqa: E402
@@ -292,7 +292,7 @@ class MainWindow(Adw.ApplicationWindow):
             application_name="L51 Control Center",
             application_icon="l51cc",
             developer_name="manaphassan",
-            version="0.2.0",
+            version=__version__,
             website="https://github.com/manaphassan/L51-Control-Center",
             comments="Keyboard lighting, fans and CPU power for the Level51 NH50_70RH.",
         )
@@ -828,8 +828,8 @@ class MainWindow(Adw.ApplicationWindow):
         root.append(self.f_curve_card)
 
         note = _label(
-            f"Safety: fans go back to Auto if any temperature reaches {control.GUARD_TEMP_C} °C, "
-            "when you log out, or when the guard is stopped. Minimum manual speed is "
+            f"Safety: at {control.GUARD_TEMP_C} °C a curve runs the fans at 100 % and fixed speeds hand back to "
+            "Auto. Fans also return to Auto when you log out or the guard is stopped. Minimum speed is "
             f"{FAN_MIN_PERCENT}%.",
             "sub",
             wrap=True,
@@ -1148,7 +1148,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._syncing = True
         try:
             if self.kbd.available:
-                st = control.kbd_state(self.kbd)
+                st = control.kbd_live_state(self.kbd)
                 live = self.kbd.get_brightness()
                 if hasattr(self, "k_bright"):
                     if self.k_bright.get_value() != st["brightness"]:
