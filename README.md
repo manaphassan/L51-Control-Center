@@ -1,5 +1,9 @@
 # L51 Control Center
 
+[![CI](https://github.com/manaphassan/L51-Control-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/manaphassan/L51-Control-Center/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/manaphassan/L51-Control-Center)](https://github.com/manaphassan/L51-Control-Center/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Tray app + CLI for the **Level51 NH50_70RH** (Clevo NH50/NH70) laptop on Linux:
 
 * **scenes**: Gaming / Work / Night / Stream (or your own) switch lighting, fans and CPU power in one click
@@ -20,7 +24,21 @@ will probably work too, but only this model has been tested.
 
 > Fan control writes to the laptop's embedded controller. Read **Fan safety** below and use at your own risk.
 
-## Setup
+## Install
+
+### Fedora: RPM / COPR (recommended)
+
+```sh
+sudo dnf copr enable manaphassan/l51-control-center
+sudo dnf install l51-control-center
+```
+
+or download the `.noarch.rpm` from the [latest release](https://github.com/manaphassan/L51-Control-Center/releases/latest)
+and `sudo dnf install ./l51-control-center-*.noarch.rpm`. The package installs the app, the permissions and
+`l51cc-drivers.service`, which builds and signs the kernel drivers right after installation and again after every kernel update.
+Log out and in (or run `l51cc tray &`) to get the tray icon. See [packaging/README.md](packaging/README.md).
+
+### From a git checkout
 
 ```sh
 bash install-drivers.sh   # builds + signs the drivers, installs permissions and the auto-rebuild service (asks for your password)
@@ -32,10 +50,15 @@ l51cc tray &
 Requirements: `kernel-devel` for the running kernel, `python3-gobject`, `gtk4`, `libadwaita`, `libappindicator-gtk3`
 (tray), `pulseaudio-utils` (`parec`, for the music effects). With Secure Boot on, the akmods key (`kmodgenca`) must already be enrolled.
 
-There is nothing to re-run after kernel updates: `install-drivers.sh` installs `l51cc-drivers.service`, which at every
-boot checks whether the modules exist for the running kernel and, if not, builds and signs them (installing
-`kernel-devel-<version>` first when needed; Fedora's `kernel-devel-matched` normally already did). The tray notices
-when they appear and restarts itself. `bash install-drivers.sh --uninstall` removes everything.
+There is nothing to re-run after kernel updates: `l51cc-drivers.service` checks at every boot whether the modules exist for the
+running kernel and, if not, builds and signs them (installing `kernel-devel-<version>` first when needed; Fedora's
+`kernel-devel-matched` normally already did). The tray notices when they appear and restarts itself.
+`bash install-drivers.sh --uninstall` removes everything.
+
+### Something not working?
+
+Run `l51cc doctor` and open the **Health** page: they list every check with a one-click fix. Please paste the `l51cc doctor`
+output into bug reports.
 
 ## Window and tray
 
@@ -73,7 +96,8 @@ Middle-click opens the window. The tray also runs the automation below.
 * **Throttle alerts**: a notification when the CPU is thermally throttling (at most every 5 minutes).
 
 Fan curves (`l51cc fan curve [quiet|balanced|gaming]`) run in the same guard process as manual speeds: fans speed up at once when
-it gets hot and slow down at most 5 % per 2 s, never below 30 %, and go back to Auto at 85 °C.
+it gets hot and slow down at most 5 % per 2 s, never below 30 %. At 85 °C a curve runs the fans at 100 % (a fixed speed
+hands control back to the firmware's Auto instead).
 
 ## Hotkeys
 
@@ -123,6 +147,8 @@ Plasma's on-screen display. Turn the service off with the **Enable hotkeys** swi
 
 ```sh
 l51cc status
+l51cc doctor                   # diagnostic report for bug reports
+l51cc --version
 l51cc kbd                      # show current settings
 l51cc kbd off | max | 128 | 50%
 l51cc kbd --color red          # name or RRGGBB (back to a static colour)
@@ -176,8 +202,8 @@ installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at bo
 ## Fan safety
 
 * Fans always start in **auto**; manual speeds are never restored at login.
-* A background guard (`l51cc guard`) runs while fans are manual. It returns them to auto
-  at 85 °C, and on logout / SIGTERM.
+* A background guard (`l51cc guard`) runs while fans are manual or on a curve. At 85 °C it returns manual fans to auto
+  (a curve goes to 100 %), and on logout / SIGTERM it returns everything to auto.
 * Minimum manual speed is 30 % (the EC would otherwise stop the fans).
 * Recovery if anything misbehaves: `l51cc fan auto`.
 * If the guard process is killed with `SIGKILL`, fans stay where they were until you run `l51cc fan auto`.
@@ -191,6 +217,7 @@ installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at bo
 * `l51cc/scenes.py`, `l51cc/automation.py`, `l51cc/gamedetect.py`, `l51cc/telemetry.py`, `l51cc/curves.py` - scenes and snapshots, background
   automation, game detection, throttle/power telemetry, fan-curve maths
 * `l51cc/health.py` - system health checks
+* `packaging/`, `.copr/`, `.github/` - RPM spec and build script, COPR hook, CI and release workflows
 * `tests/` - `python3 tests/test_hotkeys.py`, `python3 tests/test_effects.py`, `python3 tests/test_core.py`
 * `l51cc/control.py` - saved settings, keyboard state, fan state, guard
 * `l51cc/effects.py`, `l51cc/music.py` - animations and beat detection
