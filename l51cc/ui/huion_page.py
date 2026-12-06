@@ -16,6 +16,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 from .. import dial, health  # noqa: E402
 from ..actions import all_actions  # noqa: E402
 from .health_page import set_dot_state, status_dot  # noqa: E402
+from .helpers import _label  # noqa: E402
 
 REFRESH_MS = 400
 FLASH_SECONDS = 2.0
@@ -111,8 +112,7 @@ class _Editor(Gtk.Box):
         self.index = 0
         self._loading = False
 
-        self.heading = Gtk.Label(xalign=0.0)
-        self.heading.add_css_class("heading")
+        self.heading = _label("", "heading")
         self.append(self.heading)
 
         self.type_dd = _dropdown([label for _k, label in TYPES])
@@ -134,12 +134,10 @@ class _Editor(Gtk.Box):
         self.quick = _dropdown(["Quick pick…"] + [f"{label} ({dial.chord_text(c)})" for label, c in dial.SHORTCUT_PRESETS])
         self.quick.connect("notify::selected", self._on_quick)
         box.append(self.quick)
-        hint = Gtk.Label(
-            label="Press Ctrl, Alt or Shift on their own to hold that key while the button is held.",
-            xalign=0.0, wrap=True,
+        hint = _label(
+            "Press Ctrl, Alt or Shift on their own to hold that key while the button is held.",
+            ["dim-label", "caption"], wrap=True,
         )
-        hint.add_css_class("dim-label")
-        hint.add_css_class("caption")
         box.append(hint)
         self.stack.add_named(box, "keys")
 
@@ -176,13 +174,11 @@ class _Editor(Gtk.Box):
         self.stack.add_named(self.run_entry, "run")
 
         # nothing -------------------------------------------------------------------
-        note = Gtk.Label(label="This button does nothing here. Plasma's Drawing Tablet page can still use it.",
-                         xalign=0.0, wrap=True)
-        note.add_css_class("dim-label")
+        note = _label("This button does nothing here. Plasma's Drawing Tablet page can still use it.",
+                      "dim-label", wrap=True)
         self.stack.add_named(note, "none")
 
-        self.error = Gtk.Label(xalign=0.0, wrap=True)
-        self.error.add_css_class("error")
+        self.error = _label("", "error", wrap=True)
         self.error.set_visible(False)
         self.append(self.error)
 
@@ -432,16 +428,15 @@ class HuionPage(Gtk.Box):
 
         # --- status banner --------------------------------------------------
         self._dot = status_dot("info", 14)
-        self._title = Gtk.Label(xalign=0.0)
-        self._title.add_css_class("title-3")
-        self._sub = Gtk.Label(xalign=0.0, wrap=True)
-        self._sub.add_css_class("dim-label")
+        self._title = _label("", "title-3")
+        self._sub = _label("", "dim-label", wrap=True)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
         texts.append(self._title)
         texts.append(self._sub)
         banner = Gtk.Box(spacing=16)
         banner.add_css_class("card")
         banner.add_css_class("stat-card")
+        banner.add_css_class("metro-kbd")
         banner.append(self._dot)
         banner.append(texts)
         self.append(banner)
@@ -467,14 +462,13 @@ class HuionPage(Gtk.Box):
             key.set_size_request(cspan * KEY_W + (cspan - 1) * GAP, rspan * KEY_H + (rspan - 1) * GAP)
             self.keys[idx] = key
             fixed.put(key, PAD + col * (KEY_W + GAP), KEYS_TOP + row * (KEY_H + GAP))
-        self._dial_note = Gtk.Label(xalign=0.0, wrap=True, justify=Gtk.Justification.LEFT)
-        self._dial_note.add_css_class("k20-note")
+        self._dial_note = _label("", "k20-note", wrap=True)
+        self._dial_note.set_justify(Gtk.Justification.LEFT)
         self._dial_note.set_size_request(DEV_W - PAD - DIAL_C[0] - DIAL_R - 24, -1)
         fixed.put(self._dial_note, DIAL_C[0] + DIAL_R + 8, DIAL_C[1] - 2)
         self.append(overlay)
-        hint = Gtk.Label(label="Click a key to change what it does. Press a key on the Keydial and it lights up here.")
-        hint.add_css_class("dim-label")
-        hint.add_css_class("caption")
+        hint = _label("Click a key to change what it does. Press a key on the Keydial and it lights up here.",
+                      ["dim-label", "caption"])
         self.append(hint)
 
         # --- editor popover (one, moved to whichever key was clicked) ----------

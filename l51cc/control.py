@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -359,8 +360,18 @@ def _notify(summary: str, body: str) -> None:
 def run_guard() -> int:
     """Background watchdog: runs only while the fans are in manual mode."""
     os.makedirs(_RUNTIME_DIR, exist_ok=True)
-    if _guard_running():
-        return 0
+
+    # Acquire an exclusive lock so a second guard instance exits immediately,
+    # even if the first hasn't written its PID file yet.
+    lock_path = _GUARD_PID + ".lock"
+    lock_fd = open(lock_path, "w")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (IOError, OSError):
+        lock_fd.close()
+        return 0  # another guard is already running
+    # lock_fd stays open (and locked) for the lifetime of this process.
+
     with open(_GUARD_PID, "w") as f:
         f.write(str(os.getpid()))
 

@@ -8,6 +8,7 @@ updates them a few times a second (each write is an ACPI call of ~12 ms).
 from __future__ import annotations
 
 import colorsys
+import fcntl
 import math
 import os
 import random
@@ -188,6 +189,18 @@ def run_animation(pidfile: str, state_file: str) -> int:
     kbd = Keyboard.detect()
     if not kbd.available:
         return 1
+
+    # Acquire an exclusive lock so a second animation instance exits immediately,
+    # even if the first hasn't written its PID file yet.
+    lock_path = pidfile + ".lock"
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    lock_fd = open(lock_path, "w")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (IOError, OSError):
+        lock_fd.close()
+        return 0  # another animation is already running
+    # lock_fd stays open (and locked) for the lifetime of this process.
 
     with open(pidfile, "w") as f:
         f.write(str(os.getpid()))
