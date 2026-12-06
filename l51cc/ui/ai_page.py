@@ -21,10 +21,11 @@ PROVIDERS = [
     ("ollama_base_url",       "OLLAMA_BASE_URL",       "Ollama URL",       "Local inference, e.g. http://localhost:11434"),
 ]
 AWS_FIELDS = [
-    ("aws_profile",           "AWS_PROFILE",           "AWS Profile",       "Profile from ~/.aws/credentials"),
-    ("aws_access_key_id",     "AWS_ACCESS_KEY_ID",     "Access Key ID",     "Only if not using aws configure / SSO"),
-    ("aws_secret_access_key", "AWS_SECRET_ACCESS_KEY", "Secret Access Key", "Only if not using aws configure / SSO"),
-    ("aws_default_region",    "AWS_DEFAULT_REGION",    "Region",            "e.g. us-east-1, us-west-2"),
+    ("aws_bearer_token",      "AWS_BEARER_TOKEN_BEDROCK", "Bedrock API Key", "Single bearer token from AWS Console"),
+    ("aws_default_region",    "AWS_DEFAULT_REGION",       "Region",          "e.g. us-east-1, us-west-2"),
+    ("aws_profile",           "AWS_PROFILE",              "AWS Profile",     "CLI profile (alternative)"),
+    ("aws_access_key_id",     "AWS_ACCESS_KEY_ID",        "Access Key ID",   "IAM keys (alternative)"),
+    ("aws_secret_access_key", "AWS_SECRET_ACCESS_KEY",    "Secret Access Key","IAM secret (alternative)"),
 ]
 GRAPHIFY_BACKENDS = ["none", "bedrock", "gemini", "openai", "claude", "ollama", "deepseek", "kimi"]
 OMNIROUTE_STRATEGIES = [
@@ -49,13 +50,11 @@ _OPENAI_COMPAT = {
 }
 _HUB_CONFIG = Path.home() / ".config" / "l51-dev-hub" / "config.json"
 _BEDROCK_STEPS = [
-    "Go to console.aws.amazon.com → sign in",
-    "Search 'IAM' → open IAM",
-    "Users → Create user → name it 'bedrock-dev'",
-    "Attach AmazonBedrockFullAccess → Create user",
-    "Click user → Security credentials → Create access key",
-    "'Application running outside AWS' → Create",
-    "Copy Access Key + Secret → paste above",
+    "Go to console.aws.amazon.com → sign in (free account works)",
+    "Open Amazon Bedrock from the top search bar",
+    "Click 'Get started' or the API keys section",
+    "Generate an API key → copy the single key string",
+    "Paste it in the 'Bedrock API Key' field above → Test → Save",
 ]
 
 def _label(text: str, css: list[str] | None = None, wrap: bool = False) -> Gtk.Label:
@@ -91,6 +90,38 @@ def _discover_aws_profiles() -> list[str]:
             except OSError:
                 pass
     return sorted(profiles)
+
+def _test_bedrock_bearer(token: str, region: str) -> tuple[bool, str]:
+    """Test Bedrock using the new single API key (bearer token)."""
+    region = region or "us-east-1"
+    # Try via boto3 with AWS_BEARER_TOKEN_BEDROCK env var
+    env = {**os.environ, "AWS_BEARER_TOKEN_BEDROCK": token, "AWS_DEFAULT_REGION": region}
+    try:
+        r = subprocess.run(
+            ["python3", "-c",
+             "import boto3,json;"
+             "c=boto3.client('bedrock',region_name='" + region + "');"
+             "r=c.list_foundation_models();"
+             "print(json.dumps({'count':len(r.get('modelSummaries',[]))}))"],
+            capture_output=True, text=True, timeout=15, env=env)
+        if r.returncode == 0:
+            cnt = json.loads(r.stdout.strip()).get("count", 0)
+            return True, f"\u2713 Bedrock connected \u2014 {cnt} models in {region}"
+        err = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "unknown"
+        if "NoCredential" in r.stderr:
+            return False, "\u2717 Invalid key \u2014 get a new one from AWS Console \u2192 Bedrock"
+        if "InvalidClientTokenId" in r.stderr or "security token" in r.stderr.lower():
+            return False, "\u2717 Invalid or expired API key"
+        if "AccessDeniedException" in r.stderr:
+            return False, "\u2717 Key works but needs model access \u2014 enable models in Bedrock console"
+        if "UnrecognizedClientException" in r.stderr:
+            return False, "\u2717 Invalid key format"
+        return False, f"\u2717 {err}"
+    except subprocess.TimeoutExpired:
+        return False, "\u2717 Timed out connecting to Bedrock"
+    except Exception as exc:
+        return False, f"\u2717 {exc}"
+
 
 def _test_bedrock(profile: str, access_key: str, secret_key: str, region: str) -> tuple[bool, str]:
     """Test AWS Bedrock via boto3 credential chain."""
@@ -198,6 +229,16 @@ def _inject_env(ai_cfg: dict) -> None:
     """Set keys into current process environment."""
     for ck, ev, _n, _d in PROVIDERS + AWS_FIELDS:
         if ai_cfg.get(ck, ""): os.environ[ev] = ai_cfg[ck]
+    # Bearer token: also set OpenAI-compatible env for tools like OmniRoute
+    bt = ai_cfg.get("aws_bearer_token", "")
+    region = ai_cfg.get("aws_default_region", "us-east-1")
+    if bt and ":" not in bt:
+        os.environ["AWS_BEARER_TOKEN_BEDROCK"] = bt
+        if not ai_cfg.get("openai_api_key"):
+            os.environ.setdefault("OPENAI_API_KEY", bt)
+            os.environ.setdefault(
+                "OPENAI_BASE_URL",
+                f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1")
 
 def _check_git_project(project_path: str) -> dict:
     """Check git health of a single project."""
@@ -300,23 +341,27 @@ class AiPage(Gtk.Box):
     def _build_keys(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         ai = self._ai
-        bg = Adw.PreferencesGroup(title="AWS Bedrock")
+        bg = Adw.PreferencesGroup(
+            title="AWS Bedrock",
+            description="Generate a single API key from AWS Console \u2192 Amazon Bedrock. "
+                        "No IAM setup needed \u2014 just paste the key.",
+        )
         self._bedrock_single = Adw.PasswordEntryRow(title="Bedrock API Key")
-        combined = ai.get("aws_bedrock_key", "")
-        if not combined and ai.get("aws_access_key_id") and ai.get("aws_secret_access_key"):
-            combined = ai["aws_access_key_id"] + ":" + ai["aws_secret_access_key"]
-        self._bedrock_single.set_text(combined)
-        self._bedrock_single.set_tooltip_text("Format: AccessKeyID:SecretAccessKey")
-        self._bedrock_single.connect("changed", self._on_bedrock_single_changed)
+        token = ai.get("aws_bearer_token", "") or ai.get("aws_bedrock_key", "")
+        self._bedrock_single.set_text(token)
+        self._bedrock_single.set_tooltip_text(
+            "Single API key from AWS Console \u2192 Bedrock. "
+            "Or legacy format: AccessKeyID:SecretAccessKey")
+        self._entries["aws_bearer_token"] = self._bedrock_single
         bg.add(self._bedrock_single)
         self._aws_region_row = _combo("Region", "AWS region for Bedrock",
                                       AWS_REGIONS, ai.get("aws_default_region", "us-east-1"))
         bg.add(self._aws_region_row)
-        sep = Adw.ExpanderRow(title="Or enter separately")
-        sep.set_tooltip_text("Enter Access Key ID and Secret separately")
+        sep = Adw.ExpanderRow(title="Alternative: IAM keys or CLI profile")
+        sep.set_tooltip_text("Use IAM Access Key + Secret instead of a bearer token")
         for key, title, tip in [
-            ("aws_access_key_id", "Access Key ID", "AWS IAM Access Key ID"),
-            ("aws_secret_access_key", "Secret Access Key", "AWS IAM Secret Access Key"),
+            ("aws_access_key_id", "Access Key ID", "IAM Access Key (starts with AKIA\u2026)"),
+            ("aws_secret_access_key", "Secret Access Key", "IAM Secret Access Key"),
         ]:
             r = Adw.PasswordEntryRow(title=title)
             r.set_text(ai.get(key, ""))
@@ -324,24 +369,24 @@ class AiPage(Gtk.Box):
             self._entries[key] = r
             sep.add_row(r)
         bg.add(sep)
-        guide = Adw.ExpanderRow(title="How to get these keys (2 min)")
+        guide = Adw.ExpanderRow(title="How to get a Bedrock API key (1 min)")
         guide.add_prefix(Gtk.Image.new_from_icon_name("dialog-information-symbolic"))
-        guide.set_tooltip_text("Step-by-step AWS credential setup")
+        guide.set_tooltip_text("Step-by-step guide")
         for i, t in enumerate(_BEDROCK_STEPS, 1):
             r = Adw.ActionRow(title=f"Step {i}", subtitle=t)
             r.set_subtitle_lines(2)
             guide.add_row(r)
         cb = Gtk.Button(label="Open AWS Console", valign=Gtk.Align.CENTER)
         cb.add_css_class("pill")
-        cb.set_tooltip_text("Opens AWS IAM console in browser")
+        cb.set_tooltip_text("Opens AWS Bedrock in browser")
         cb.connect("clicked", lambda *_: subprocess.Popen(
-            ["xdg-open", "https://console.aws.amazon.com/iam/home#/users"],
+            ["xdg-open", "https://console.aws.amazon.com/bedrock/home"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
         guide.add_suffix(cb)
         bg.add(guide)
         profiles = _discover_aws_profiles()
         if profiles:
-            self._aws_profile_choices = ["(none — use keys above)"] + profiles
+            self._aws_profile_choices = ["(none \u2014 use key above)"] + profiles
             pr = Adw.ComboRow(title="AWS CLI Profile (optional)")
             pr.set_tooltip_text("AWS CLI profile from ~/.aws/credentials")
             pr.set_model(Gtk.StringList.new(self._aws_profile_choices))
@@ -460,13 +505,6 @@ class AiPage(Gtk.Box):
         btn.connect("clicked", self._on_save)
         return btn
 
-    def _on_bedrock_single_changed(self, row) -> None:
-        text = row.get_text().strip()
-        if ":" in text:
-            a, s = text.split(":", 1)
-            self._entries["aws_access_key_id"].set_text(a)
-            self._entries["aws_secret_access_key"].set_text(s)
-
     def _on_scheme_changed(self, row, _pspec) -> None:
         idx = row.get_selected()
         self._apply_scheme(idx)
@@ -488,27 +526,41 @@ class AiPage(Gtk.Box):
         self._toast("Guide dismissed — configure everything below")
 
     def _on_test_bedrock(self, _btn) -> None:
-        single = self._bedrock_single.get_text().strip()
-        if single and ":" in single:
-            ak, sk = single.split(":", 1)
-        else:
-            ak = self._entries["aws_access_key_id"].get_text().strip()
-            sk = self._entries["aws_secret_access_key"].get_text().strip()
-        profile = ""
-        if self._aws_profile_row is not None:
-            idx = self._aws_profile_row.get_selected()
-            profile = self._aws_profile_choices[idx] if idx > 0 else ""
+        token = self._bedrock_single.get_text().strip()
         region = AWS_REGIONS[self._aws_region_row.get_selected()]
-        if not profile and not ak:
-            self._bedrock_result.set_label("✗ Paste key above (AccessKeyID:SecretKey)")
+        if not token:
+            # Fall back to separate IAM fields
+            ak = self._entries.get("aws_access_key_id")
+            sk = self._entries.get("aws_secret_access_key")
+            ak_val = ak.get_text().strip() if ak else ""
+            sk_val = sk.get_text().strip() if sk else ""
+            profile = ""
+            if self._aws_profile_row is not None:
+                idx = self._aws_profile_row.get_selected()
+                profile = self._aws_profile_choices[idx] if idx > 0 else ""
+            if not profile and not ak_val:
+                self._bedrock_result.set_label(
+                    "\u2717 Paste your Bedrock API key above "
+                    "(get one from AWS Console \u2192 Bedrock)")
+                return
+            self._bedrock_test_btn.set_sensitive(False)
+            self._bedrock_result.set_label("Testing IAM keys\u2026")
+            def _do():
+                ok, msg = _test_bedrock(profile, ak_val, sk_val, region)
+                GLib.idle_add(self._show_bedrock_result, ok, msg)
+            threading.Thread(target=_do, daemon=True).start()
             return
-        if ak and not sk:
-            self._bedrock_result.set_label("✗ Format: AKIA…:YourSecretAccessKey")
-            return
+        # Primary: single API key
         self._bedrock_test_btn.set_sensitive(False)
-        self._bedrock_result.set_label("Testing…")
+        self._bedrock_result.set_label("Testing\u2026")
         def _do():
-            ok, msg = _test_bedrock(profile, ak, sk, region)
+            if ":" in token:
+                # Legacy: AccessKeyID:SecretKey
+                ak, sk = token.split(":", 1)
+                ok, msg = _test_bedrock("", ak, sk, region)
+            else:
+                # New: single bearer token
+                ok, msg = _test_bedrock_bearer(token, region)
             GLib.idle_add(self._show_bedrock_result, ok, msg)
         threading.Thread(target=_do, daemon=True).start()
 
@@ -553,10 +605,11 @@ class AiPage(Gtk.Box):
 
     def _collect(self) -> dict:
         ai: dict = {ck: e.get_text().strip() for ck, e in self._entries.items()}
-        ai["aws_bedrock_key"] = self._bedrock_single.get_text().strip()
-        s = ai["aws_bedrock_key"]
-        if s and ":" in s and not ai.get("aws_access_key_id"):
-            ai["aws_access_key_id"], ai["aws_secret_access_key"] = s.split(":", 1)
+        token = self._bedrock_single.get_text().strip()
+        ai["aws_bearer_token"] = token
+        ai["aws_bedrock_key"] = token  # backward compat
+        if token and ":" in token and not ai.get("aws_access_key_id"):
+            ai["aws_access_key_id"], ai["aws_secret_access_key"] = token.split(":", 1)
         if self._aws_profile_row is not None:
             idx = self._aws_profile_row.get_selected()
             ai["aws_profile"] = self._aws_profile_choices[idx] if idx > 0 else ""
