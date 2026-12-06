@@ -12,6 +12,8 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gtk, Pango, PangoCairo  # noqa: E402
 
+import cairo
+
 ACCENT = (0.486, 0.361, 1.0)   # violet, matches the app icon
 COOL = (0.20, 0.82, 0.55)
 WARM = (1.0, 0.74, 0.20)
@@ -106,7 +108,6 @@ class Sparkline(Gtk.DrawingArea):
         cr.fill()
 
         # Data line
-        import cairo
         cr.move_to(*pts[0])
         for x, y in pts[1:]:
             cr.line_to(x, y)
@@ -197,8 +198,6 @@ class KeyboardPreview(Gtk.DrawingArea):
             self.queue_draw()
 
     def _draw(self, area, cr, w: int, h: int) -> None:
-        import cairo
-
         fg = area.get_color()
         r, g, b = (c / 255 for c in self.rgb)
         lvl = self.level
@@ -230,7 +229,6 @@ class KeyboardPreview(Gtk.DrawingArea):
         """Radial rings expanding from each recent key press, clipped to the keyboard body."""
         if not self.ripples:
             return
-        import cairo
 
         inner = 12
         cr.save()

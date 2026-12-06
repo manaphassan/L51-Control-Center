@@ -39,6 +39,7 @@ from .onboarding import present_onboarding  # noqa: E402
 from .scenes_page import ScenesPage  # noqa: E402
 from .thumbnails import EffectTile, ThumbnailClock, set_reduce_motion  # noqa: E402
 from .widgets import ACCENT, Gauge, KeyboardPreview, Sparkline, Swatch, heat_color  # noqa: E402
+from .helpers import _label  # noqa: E402
 from .. import curves  # noqa: E402
 
 APP_ID = "io.github.manaphassan.L51ControlCenter"
@@ -85,12 +86,6 @@ KNOWN_BINDINGS = [
 # --------------------------------------------------------------------------- #
 # Small builders
 # --------------------------------------------------------------------------- #
-def _label(text: str = "", css: str | list[str] = (), xalign: float = 0.0, wrap: bool = False) -> Gtk.Label:
-    lbl = Gtk.Label(label=text, xalign=xalign)
-    lbl.set_wrap(wrap)
-    for c in [css] if isinstance(css, str) else css:
-        lbl.add_css_class(c)
-    return lbl
 
 
 def _card(title: str, icon: str | None = None) -> tuple[Gtk.Box, Gtk.Box]:

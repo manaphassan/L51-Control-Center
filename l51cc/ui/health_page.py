@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from .helpers import _label  # noqa: E402
 from .. import health  # noqa: E402
 
 REFRESH_SECONDS = 5
@@ -44,11 +45,6 @@ def set_dot_state(dot: Gtk.Widget, state: str) -> None:
     dot.set_tooltip_text(STATE_WORDS.get(state, ""))
 
 
-def _label(text: str, css: list[str], wrap: bool = False) -> Gtk.Label:
-    lbl = Gtk.Label(label=text, xalign=0.0, wrap=wrap)
-    for c in css:
-        lbl.add_css_class(c)
-    return lbl
 
 
 class _Row:

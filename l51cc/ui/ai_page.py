@@ -9,6 +9,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
+
+from .helpers import _label  # noqa: E402
 from .. import control  # noqa: E402
 
 PROVIDERS = [
@@ -57,11 +59,7 @@ _BEDROCK_STEPS = [
     "Paste it in the 'Bedrock API Key' field above → Test → Save",
 ]
 
-def _label(text: str, css: list[str] | None = None, wrap: bool = False) -> Gtk.Label:
-    lbl = Gtk.Label(label=text, xalign=0.0, wrap=wrap)
-    for c in css or []:
-        lbl.add_css_class(c)
-    return lbl
+
 
 def _combo(title: str, tip: str, items: list[str], current: str) -> Adw.ComboRow:
     row = Adw.ComboRow(title=title)

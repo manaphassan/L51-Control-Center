@@ -16,6 +16,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from .helpers import _label  # noqa: E402
+
 try:
     gi.require_version("WebKit", "6.0")
     from gi.repository import WebKit  # noqa: E402
@@ -226,11 +228,6 @@ def _check_project(path: str) -> dict:
 # Small widget helpers
 # --------------------------------------------------------------------------- #
 
-def _label(text: str, css: list[str] | None = None, wrap: bool = False) -> Gtk.Label:
-    lbl = Gtk.Label(label=text, xalign=0.0, wrap=wrap)
-    for c in css or []:
-        lbl.add_css_class(c)
-    return lbl
 
 
 def _dot(state: str, size: int = 10) -> Gtk.Box:

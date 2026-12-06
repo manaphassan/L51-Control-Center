@@ -379,8 +379,8 @@ def run_guard() -> int:
 
     failures = 0
     try:
-        while fan_state().get("mode") in ("manual", "curve"):
-            state = fan_state()
+        state = fan_state()
+        while state.get("mode") in ("manual", "curve"):
             try:
                 temp = max_temperature(fans)
                 failures = 0
@@ -389,6 +389,7 @@ def run_guard() -> int:
                 if failures >= 3:
                     break
                 time.sleep(GUARD_INTERVAL_S)
+                state = fan_state()
                 continue
             if temp >= GUARD_TEMP_C and state.get("mode") != "curve":
                 set_fan_auto(fans)
@@ -402,7 +403,7 @@ def run_guard() -> int:
                 # set the fans since our last pass, and we must continue from there.
                 applied = state.get("percent")
                 duty = curves.next_duty(state.get("points"), temp, applied, GUARD_TEMP_C)
-                if duty is not None and fan_state().get("mode") == "curve":   # still wanted?
+                if duty is not None and state.get("mode") == "curve":   # still wanted?
                     try:
                         fans.set_percent(duty)
                     except HardwareError:
@@ -412,7 +413,8 @@ def run_guard() -> int:
                     else:
                         _write_fan_now(duty)
             time.sleep(GUARD_INTERVAL_S)
-        if fan_state().get("mode") == "auto":
+            state = fan_state()
+        if state.get("mode") == "auto":
             # Auto was requested while we were mid-write: the last word is always "auto".
             try:
                 fans.set_auto()
