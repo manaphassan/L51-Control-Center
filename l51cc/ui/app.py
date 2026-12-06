@@ -32,6 +32,7 @@ from ..power import (  # noqa: E402
 )
 from .curve_editor import CurveEditor  # noqa: E402
 from .ai_page import AiPage  # noqa: E402
+from .git_page import GitPage  # noqa: E402
 from .health_page import HealthPage  # noqa: E402
 from .huion_page import HuionPage  # noqa: E402
 from .onboarding import present_onboarding  # noqa: E402
@@ -60,6 +61,7 @@ PAGES = [
     ("hotkeys", "Hotkeys", "l51-keys-symbolic"),
     ("huion", "Huion", "l51-pad-symbolic"),
     ("ai", "AI", "applications-science-symbolic"),
+    ("git", "Git", "accessories-text-editor-symbolic"),
     ("health", "Health", "l51-health-symbolic"),
 ]
 
@@ -177,6 +179,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(_page(self._build_hotkeys()), "hotkeys")
         self.stack.add_named(_page(HuionPage(self.toast)), "huion")
         self.stack.add_named(_page(AiPage(self.toast)), "ai")
+        self.stack.add_named(_page(GitPage(self.toast)), "git")
         self.stack.add_named(_page(HealthPage(self.toast)), "health")
 
         self._build_shell()
@@ -239,7 +242,20 @@ class MainWindow(Adw.ApplicationWindow):
         self.nav.add_css_class("navigation-sidebar")
         self.nav.add_css_class("sidebar-list")
         self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        for name, title, icon in PAGES:
+        self._page_rows: dict[str, Gtk.ListBoxRow] = {}
+        _sidebar_sections = {1: "HARDWARE", 5: "INPUT", 7: "TOOLS"}
+        for idx, (name, title, icon) in enumerate(PAGES):
+            section = _sidebar_sections.get(idx)
+            if section:
+                hdr = Gtk.ListBoxRow(selectable=False, activatable=False)
+                hdr.page_name = None
+                lbl = Gtk.Label(label=section, xalign=0)
+                lbl.add_css_class("metro-section")
+                lbl.set_margin_top(14)
+                lbl.set_margin_bottom(2)
+                lbl.set_margin_start(16)
+                hdr.set_child(lbl)
+                self.nav.append(hdr)
             row = Gtk.ListBoxRow()
             row.page_name = name
             box = Gtk.Box(spacing=12)
@@ -250,6 +266,7 @@ class MainWindow(Adw.ApplicationWindow):
             box.append(Gtk.Label(label=title, xalign=0))
             row.set_child(box)
             self.nav.append(row)
+            self._page_rows[name] = row
         self.nav.connect("row-selected", self._on_nav)
 
         side_view = Adw.ToolbarView()
@@ -272,12 +289,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.add_breakpoint(bp)
 
         self.toasts.set_child(split)
-        self.nav.select_row(self.nav.get_row_at_index(0))
+        self.nav.select_row(self._page_rows["dashboard"])
 
     def _on_nav(self, _box, row) -> None:
         if row is None:
             return
-        name = row.page_name
+        name = getattr(row, "page_name", None)
+        if not name:
+            return
         title = next(t for n, t, _i in PAGES if n == name)
         self.stack.set_visible_child_name(name)
         self.content_page.set_title(title)
@@ -286,9 +305,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._update_thumb_clock()
 
     def go_to(self, name: str) -> None:
-        for i, (n, _t, _ic) in enumerate(PAGES):
-            if n == name:
-                self.nav.select_row(self.nav.get_row_at_index(i))
+        row = self._page_rows.get(name)
+        if row:
+            self.nav.select_row(row)
 
     def toast(self, text: str) -> None:
         self.toasts.add_toast(Adw.Toast.new(text))
@@ -365,6 +384,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # CPU temperature
         card, body = _card("CPU temperature", "l51-cpu-symbolic")
+        card.add_css_class("metro-temp")
         row, self.d_temp = _big_value("°C")
         body.append(row)
         self.d_temp_sub = _label("", "sub")
@@ -375,6 +395,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Fans
         card, body = _card("Fans", "l51-fan-symbolic")
+        card.add_css_class("metro-fan")
         row, self.d_fan = _big_value("%")
         body.append(row)
         self.d_fan_sub = _label("", "sub")
@@ -385,6 +406,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # CPU load
         card, body = _card("CPU load", "l51-wave-symbolic")
+        card.add_css_class("metro-load")
         row, self.d_load = _big_value("%")
         body.append(row)
         self.d_load_sub = _label("", "sub")
@@ -395,6 +417,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Keyboard
         card, body = _card("Keyboard lighting", "l51-keyboard-symbolic")
+        card.add_css_class("metro-kbd")
         self.d_preview = KeyboardPreview(self._led_source, height=130, ripples=read_ripples)
         body.append(self.d_preview)
         foot = Gtk.Box(spacing=10)
@@ -414,6 +437,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Power
         card, body = _card("CPU power", "l51-bolt-symbolic")
+        card.add_css_class("metro-power")
         self.d_power_title = _label("-", "hero-title")
         body.append(self.d_power_title)
         self.d_power_sub = _label("", "sub", wrap=True)
@@ -437,6 +461,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Session summary (recorded by the tray)
         card, body = _card("This session", "l51-health-symbolic")
+        card.add_css_class("metro-session")
         stats = Gtk.Grid(column_spacing=24, row_spacing=2, column_homogeneous=True)
         self.d_session: dict[str, Gtk.Label] = {}
         for i, (key, title) in enumerate((

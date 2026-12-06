@@ -1,114 +1,171 @@
-/* ===== L51 Control Center — Modern Minimal Theme ========================= */
+/* ===== L51 Control Center — Metro Design ================================= */
+/*
+ * Design language: flat, typography-driven, grid-based, content-first.
+ * Sharp geometry (2-3 px radius), accent left-borders, no gratuitous
+ * shadows or gradients.  Purposeful animation only.
+ */
 
-/* --- Keyframe Animations ------------------------------------------------- */
+/* --- Keyframe Animations (purposeful only) ------------------------------- */
 @keyframes pulse {
-  0%, 100% { transform: scale(1.0); }
-  50%      { transform: scale(1.3); }
-}
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-4px); }
-}
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  20%      { transform: translateX(-5px); }
-  40%      { transform: translateX(5px); }
-  60%      { transform: translateX(-3px); }
-  80%      { transform: translateX(3px); }
-}
-@keyframes bounce-in {
-  0%   { transform: scale(0); }
-  70%  { transform: scale(1.1); }
-  100% { transform: scale(1.0); }
+  0%, 100% { opacity: 1.0; }
+  50%      { opacity: 0.45; }
 }
 @keyframes fade-in {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
+@keyframes metro-slide {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 
-/* --- Stat Cards ---------------------------------------------------------- */
+/* --- Metro Tiles / Stat Cards -------------------------------------------- */
 .stat-card {
-  padding: 14px 16px;
-  border-radius: 14px;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  padding: 18px 20px;
+  border-radius: 3px;
+  border-left: 3px solid @accent_bg_color;
+  box-shadow: none;
+  transition: background 0.12s ease;
 }
 .stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px alpha(black, 0.12);
+  background: alpha(@accent_bg_color, 0.05);
 }
 .card-title {
-  font-size: 11px; font-weight: 800;
-  letter-spacing: 1px; opacity: 0.55;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  opacity: 0.45;
 }
-.big-number { font-size: 40px; font-weight: 800; letter-spacing: -1px; }
+.big-number {
+  font-size: 42px;
+  font-weight: 300;
+  letter-spacing: -1.5px;
+}
 .big-unit {
-  font-size: 16px; font-weight: 700;
-  opacity: 0.5; margin-bottom: 8px; margin-left: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.4;
+  margin-bottom: 10px;
+  margin-left: 3px;
 }
-.sub { font-size: 12px; opacity: 0.6; }
+.sub {
+  font-size: 11px;
+  opacity: 0.5;
+  letter-spacing: 0.3px;
+}
 
-/* Tabular figures — numbers never jitter while values update */
+/* Tabular figures — numbers stay still while values update */
 .big-number, .numeric {
   font-feature-settings: "tnum" 1, "lnum" 1;
   font-variant-numeric: tabular-nums;
 }
 
+/* --- Per-tile accent colours (dashboard) --------------------------------- */
+.metro-temp    { border-left-color: #ff9800; }
+.metro-fan     { border-left-color: #2196f3; }
+.metro-load    { border-left-color: #ab47bc; }
+.metro-kbd     { border-left-color: #66bb6a; }
+.metro-power   { border-left-color: #ffc107; }
+.metro-session { border-left-color: #26c6da; }
+
 /* --- Typography ---------------------------------------------------------- */
-.section-title { font-size: 20px; font-weight: 800; }
-.hero-title    { font-size: 24px; font-weight: 800; }
-
-/* --- Pill / Chip Toggle Buttons ------------------------------------------ */
-.chip {
-  border-radius: 999px; padding: 5px 16px;
-  min-height: 0; font-weight: 600;
-  transition: background 0.2s ease, color 0.2s ease;
+.section-title {
+  font-size: 20px;
+  font-weight: 300;
+  letter-spacing: 0.5px;
 }
-.chip:checked { background: @accent_bg_color; color: @accent_fg_color; }
+.hero-title {
+  font-size: 24px;
+  font-weight: 300;
+}
 
-.pill { transition: background 0.15s ease, opacity 0.15s ease; }
+/* --- Metro Chip / Toggle Buttons ----------------------------------------- */
+.chip {
+  border-radius: 2px;
+  padding: 6px 18px;
+  min-height: 0;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.chip:checked {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+.pill {
+  border-radius: 2px;
+  transition: background 0.1s ease, opacity 0.1s ease;
+}
 .pill:hover { opacity: 0.85; }
 
 /* --- Profile Cards ------------------------------------------------------- */
 .profile-card {
-  border-radius: 14px; padding: 14px 16px; min-height: 0;
-  transition: box-shadow 0.25s ease, background 0.25s ease;
+  border-radius: 3px;
+  padding: 16px 18px;
+  min-height: 0;
+  border-left: 3px solid transparent;
+  box-shadow: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 .profile-card:checked {
-  background: alpha(@accent_bg_color, 0.18);
-  box-shadow: inset 0 0 0 2px @accent_bg_color,
-              0 0 12px alpha(@accent_bg_color, 0.25);
+  background: alpha(@accent_bg_color, 0.12);
+  border-left-color: @accent_bg_color;
 }
-.profile-title { font-size: 16px; font-weight: 800; }
+.profile-title {
+  font-size: 16px;
+  font-weight: 300;
+  letter-spacing: 0.3px;
+}
 
 /* --- Sliders ------------------------------------------------------------- */
 scale.hue trough {
   background-image: linear-gradient(to right,
     #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
-  min-height: 12px; border-radius: 6px;
+  min-height: 10px;
+  border-radius: 1px;
 }
 scale.hue trough highlight,
 scale.sat trough highlight,
 scale.val trough highlight { background: none; border: none; }
 scale.val trough {
   background-image: linear-gradient(to right, #1b1b22, #ffffff);
-  min-height: 12px; border-radius: 6px;
+  min-height: 10px;
+  border-radius: 1px;
 }
-scale.sat trough { min-height: 12px; border-radius: 6px; }
+scale.sat trough { min-height: 10px; border-radius: 1px; }
 
 /* --- Sidebar ------------------------------------------------------------- */
 .sidebar-list row {
-  border-radius: 10px; margin: 2px 8px; padding: 6px 4px;
-  transition: background 0.15s ease;
+  border-radius: 0;
+  margin: 1px 4px;
+  padding: 6px 4px;
+  border-left: 3px solid transparent;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+.sidebar-list row:selected {
+  border-left-color: @accent_bg_color;
 }
 
-/* --- Status Dots --------------------------------------------------------- */
+/* Metro section headers in sidebar */
+.metro-section {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  opacity: 0.35;
+}
+
+/* --- Status Indicators --------------------------------------------------- */
 .status-dot {
-  min-width: 8px; min-height: 8px;
-  border-radius: 99px; background: @success_color;
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 2px;
+  background: @success_color;
 }
 .status-dot.warn {
   background: @warning_color;
-  animation: pulse 1.8s ease-in-out infinite;
+  animation: pulse 2s ease-in-out infinite;
 }
 .status-dot.bad {
   background: @error_color;
@@ -117,96 +174,122 @@ scale.sat trough { min-height: 12px; border-radius: 6px; }
 
 /* --- Status Chip --------------------------------------------------------- */
 .status-chip {
-  border-radius: 999px; padding: 3px 12px;
-  font-size: 12px; font-weight: 700;
-  background: alpha(@success_color, 0.15); color: @success_color;
-  transition: background 0.2s ease, color 0.2s ease;
+  border-radius: 2px;
+  padding: 4px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  background: alpha(@success_color, 0.12);
+  color: @success_color;
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.status-chip.warn { background: alpha(@warning_color, 0.15); color: @warning_color; }
-.status-chip.bad  { background: alpha(@error_color, 0.15);   color: @error_color; }
+.status-chip.warn { background: alpha(@warning_color, 0.12); color: @warning_color; }
+.status-chip.bad  { background: alpha(@error_color, 0.12);   color: @error_color; }
 
 /* --- Scene Tiles --------------------------------------------------------- */
 .scene-tile {
-  border-radius: 14px; padding: 14px 16px; min-height: 0;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 3px;
+  padding: 16px 18px;
+  min-height: 0;
+  border-left: 3px solid transparent;
+  box-shadow: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
-.scene-tile:hover { transform: scale(1.02); }
+.scene-tile:hover {
+  background: alpha(@accent_bg_color, 0.04);
+}
 .scene-tile:checked {
-  background-image: linear-gradient(135deg,
-    alpha(@accent_bg_color, 0.35), alpha(#19d3ff, 0.15));
-  box-shadow: inset 0 0 0 2px @accent_bg_color;
+  background: alpha(@accent_bg_color, 0.14);
+  border-left-color: @accent_bg_color;
 }
-.scene-title { font-size: 15px; font-weight: 800; }
+.scene-title { font-size: 15px; font-weight: 600; }
 
 /* --- Boost Button -------------------------------------------------------- */
 .boost-btn {
-  border-radius: 12px; font-weight: 800; padding: 10px 18px;
-  transition: background-image 0.3s ease, transform 0.15s ease;
+  border-radius: 2px;
+  font-weight: 700;
+  padding: 10px 20px;
+  letter-spacing: 0.5px;
+  transition: background 0.12s ease;
 }
 .boost-btn:checked {
-  background-image: linear-gradient(135deg, #ff8a00, #ff3d81);
-  color: white;
+  background: @accent_bg_color;
+  color: @accent_fg_color;
 }
-.boost-btn:hover { transform: scale(1.02); }
+.boost-btn:hover { opacity: 0.9; }
 
 /* --- Effect Tiles (animation previews) ----------------------------------- */
 .effect-tile {
-  border-radius: 14px; padding: 6px; min-height: 0;
-  transition: box-shadow 0.2s ease, background 0.2s ease;
+  border-radius: 3px;
+  padding: 6px;
+  min-height: 0;
+  border: 1px solid transparent;
+  transition: border-color 0.12s ease, background 0.12s ease;
 }
 .effect-tile:checked {
-  box-shadow: inset 0 0 0 2px @accent_bg_color;
-  background: alpha(@accent_bg_color, 0.12);
+  border-color: @accent_bg_color;
+  background: alpha(@accent_bg_color, 0.08);
 }
-.effect-tile-label { font-weight: 700; font-size: 12px; margin-top: 4px; }
+.effect-tile-label {
+  font-weight: 700;
+  font-size: 11px;
+  margin-top: 4px;
+  letter-spacing: 0.3px;
+}
 
 /* --- Keycaps (onboarding / hints) ---------------------------------------- */
 .keycap {
-  border-radius: 7px; padding: 2px 9px;
-  font-weight: 800; font-size: 12px;
-  background: alpha(currentColor, 0.08);
-  box-shadow: inset 0 -2px 0 alpha(currentColor, 0.20),
-              0 0 0 1px alpha(currentColor, 0.14);
+  border-radius: 2px;
+  padding: 2px 10px;
+  font-weight: 800;
+  font-size: 11px;
+  background: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.14);
 }
 
 /* ===== AI Page Components ================================================ */
 
-/* Rounded info card with accent left border */
 .ai-guide-card {
-  border-radius: 12px; padding: 14px 18px;
+  border-radius: 3px;
+  padding: 16px 20px;
   border-left: 3px solid @accent_bg_color;
-  background: alpha(@accent_bg_color, 0.06);
-  animation: fade-in 0.3s ease;
+  background: alpha(@accent_bg_color, 0.04);
+  animation: fade-in 0.25s ease;
 }
 
-/* Numbered step in onboarding flow */
 .ai-step {
-  padding: 10px 14px; border-radius: 10px;
-  font-weight: 600; opacity: 0.7;
-  transition: opacity 0.2s ease, background 0.2s ease;
+  padding: 10px 14px;
+  border-radius: 2px;
+  font-weight: 600;
+  opacity: 0.6;
+  transition: opacity 0.15s ease, background 0.15s ease;
 }
-.ai-step:checked { opacity: 1.0; background: alpha(@accent_bg_color, 0.10); }
+.ai-step:checked { opacity: 1.0; background: alpha(@accent_bg_color, 0.08); }
 
-/* Test result animations */
-.test-pass { color: @success_color; animation: bounce-in 0.4s ease forwards; }
-.test-fail { color: @error_color;   animation: shake 0.4s ease; }
+.test-pass { color: @success_color; animation: fade-in 0.3s ease forwards; }
+.test-fail { color: @error_color; }
 
-/* Git status badges — shared base */
+/* Git status badges */
 .git-status-ok, .git-status-warn, .git-status-error {
-  border-radius: 999px; padding: 2px 10px;
-  font-size: 11px; font-weight: 700;
+  border-radius: 2px;
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
 }
-.git-status-ok    { background: alpha(@success_color, 0.15); color: @success_color; }
-.git-status-warn  { background: alpha(@warning_color, 0.15); color: @warning_color; }
-.git-status-error { background: alpha(@error_color, 0.15);   color: @error_color; }
+.git-status-ok    { background: alpha(@success_color, 0.12); color: @success_color; }
+.git-status-warn  { background: alpha(@warning_color, 0.12); color: @warning_color; }
+.git-status-error { background: alpha(@error_color, 0.12);   color: @error_color; }
 
-/* Generic fade-in for lazy-loaded content */
-.fade-in { animation: fade-in 0.3s ease forwards; }
+.fade-in { animation: fade-in 0.25s ease forwards; }
 
-/* Provider source pill */
 .provider-badge {
-  border-radius: 999px; padding: 2px 10px;
-  font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
-  opacity: 0.75;
-  background: alpha(@accent_bg_color, 0.12); color: @accent_bg_color;
+  border-radius: 2px;
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  opacity: 0.7;
+  background: alpha(@accent_bg_color, 0.10);
+  color: @accent_bg_color;
 }

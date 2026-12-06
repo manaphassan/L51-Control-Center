@@ -1,4 +1,4 @@
-/* Signature accent. Loaded unless "Use system accent colour" is on. */
-@define-color accent_bg_color #7c5cff;
-@define-color accent_color #a28fff;
+/* Metro accent — bold, saturated violet. Loaded unless "Use system accent colour" is on. */
+@define-color accent_bg_color #6c3fff;
+@define-color accent_color    #9d7fff;
 @define-color accent_fg_color #ffffff;

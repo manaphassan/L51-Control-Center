@@ -79,34 +79,51 @@ class Sparkline(Gtk.DrawingArea):
             mid = (hi + lo) / 2
             lo, hi = mid - 2, mid + 2
         pad = 3
+        r, g, b = self.color
+
+        # Metro: subtle horizontal reference gridlines for quick-glance context
+        for frac in (0.25, 0.5, 0.75):
+            y_ref = pad + (h - 2 * pad) * (1 - frac)
+            cr.set_source_rgba(r, g, b, 0.07)
+            cr.set_line_width(0.5)
+            cr.move_to(pad, y_ref)
+            cr.line_to(w - pad, y_ref)
+            cr.stroke()
+
         step = (w - 2 * pad) / (len(vals) - 1)
         pts = [
             (pad + i * step, pad + (h - 2 * pad) * (1 - (min(max(v, lo), hi) - lo) / (hi - lo)))
             for i, v in enumerate(vals)
         ]
-        r, g, b = self.color
+
+        # Metro: flat fill (no gradient)
         cr.move_to(pts[0][0], h)
         for x, y in pts:
             cr.line_to(x, y)
         cr.line_to(pts[-1][0], h)
         cr.close_path()
-        import cairo
-
-        grad = cairo.LinearGradient(0, 0, 0, h)
-        grad.add_color_stop_rgba(0, r, g, b, 0.38)
-        grad.add_color_stop_rgba(1, r, g, b, 0.0)
-        cr.set_source(grad)
+        cr.set_source_rgba(r, g, b, 0.10)
         cr.fill()
+
+        # Data line
+        import cairo
         cr.move_to(*pts[0])
         for x, y in pts[1:]:
             cr.line_to(x, y)
         cr.set_source_rgba(r, g, b, 1)
-        cr.set_line_width(2)
+        cr.set_line_width(2.5)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         cr.stroke()
-        # current value marker
-        cr.arc(pts[-1][0], pts[-1][1], 3, 0, 2 * math.pi)
+
+        # Current value marker — larger for quick-glance
+        cr.arc(pts[-1][0], pts[-1][1], 4, 0, 2 * math.pi)
         cr.fill()
+
+        # Metro: current value label beside the dot
+        if vals:
+            _text(self, cr, f"{vals[-1]:.0f}",
+                  "Sans Bold 9", pts[-1][0] - 6, pts[-1][1] - 12,
+                  (r, g, b, 0.85), align="right")
 
 
 class Gauge(Gtk.DrawingArea):
@@ -135,18 +152,20 @@ class Gauge(Gtk.DrawingArea):
         cx, cy = w / 2, h / 2
         radius = min(w, h) / 2 - 10
         start, span = math.radians(135), math.radians(270)
-        cr.set_line_width(11)
+        # Metro: thicker arc, flat style
+        cr.set_line_width(14)
         cr.set_line_cap(1)  # round
-        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.13)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.08)
         cr.arc(cx, cy, radius, start, start + span)
         cr.stroke()
         if self.frac > 0.005:
             r, g, b = self.color
-            cr.set_source_rgba(r, g, b, 1)
+            cr.set_source_rgba(r, g, b, 0.9)
             cr.arc(cx, cy, radius, start, start + span * self.frac)
             cr.stroke()
-        _text(area, cr, self.big, "Sans Bold 26", cx, cy - 4, (fg.red, fg.green, fg.blue, 1))
-        _text(area, cr, self.small, "Sans 10", cx, cy + 24, (fg.red, fg.green, fg.blue, 0.6))
+        # Metro: lighter weight for display numbers
+        _text(area, cr, self.big, "Sans 28", cx, cy - 4, (fg.red, fg.green, fg.blue, 1))
+        _text(area, cr, self.small, "Sans 10", cx, cy + 24, (fg.red, fg.green, fg.blue, 0.5))
 
 
 class KeyboardPreview(Gtk.DrawingArea):
