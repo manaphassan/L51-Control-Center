@@ -93,6 +93,9 @@ def _card(title: str, icon: str | None = None) -> tuple[Gtk.Box, Gtk.Box]:
     card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     card.add_css_class("card")
     card.add_css_class("stat-card")
+    card.set_hexpand(True)
+    # Allow the card to shrink narrow so FlowBox can fit 3 per row
+    card.set_size_request(120, -1)
     head = Gtk.Box(spacing=8)
     if icon:
         img = Gtk.Image.new_from_icon_name(icon)
@@ -387,7 +390,7 @@ class MainWindow(Adw.ApplicationWindow):
         grid = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
-            min_children_per_line=3,
+            min_children_per_line=2,
             max_children_per_line=3,
             row_spacing=12,
             column_spacing=12,
