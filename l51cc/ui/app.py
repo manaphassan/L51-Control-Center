@@ -401,7 +401,11 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_temp_sub = _label("", "sub")
         body.append(self.d_temp_sub)
-        self.d_temp_spark = Sparkline(lo=30, hi=100)
+        self.d_temp_spark = Sparkline(lo=30, hi=100, thresholds=[
+            (60, Sparkline.CLR_GOOD, "good"),
+            (80, Sparkline.CLR_WARN, "warm"),
+            (90, Sparkline.CLR_BAD, "hot"),
+        ])
         body.append(self.d_temp_spark)
         grid.append(card)
 
@@ -412,7 +416,11 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_fan_sub = _label("", "sub")
         body.append(self.d_fan_sub)
-        self.d_fan_spark = Sparkline(lo=0, hi=100)
+        self.d_fan_spark = Sparkline(lo=0, hi=100, thresholds=[
+            (50, Sparkline.CLR_GOOD, "quiet"),
+            (80, Sparkline.CLR_WARN, "loud"),
+            (95, Sparkline.CLR_BAD, "max"),
+        ])
         body.append(self.d_fan_spark)
         grid.append(card)
 
@@ -423,7 +431,11 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_load_sub = _label("", "sub")
         body.append(self.d_load_sub)
-        self.d_load_spark = Sparkline(lo=0, hi=100)
+        self.d_load_spark = Sparkline(lo=0, hi=100, thresholds=[
+            (50, Sparkline.CLR_GOOD, "normal"),
+            (85, Sparkline.CLR_WARN, "heavy"),
+            (95, Sparkline.CLR_BAD, "max"),
+        ])
         body.append(self.d_load_spark)
         grid.append(card)
 
@@ -434,7 +446,10 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_ram_sub = _label("", "sub")
         body.append(self.d_ram_sub)
-        self.d_ram_spark = Sparkline(lo=0, hi=16)
+        self.d_ram_spark = Sparkline(lo=0, hi=16, thresholds=[
+            (10, Sparkline.CLR_WARN, "high"),
+            (14, Sparkline.CLR_BAD, "full"),
+        ])
         body.append(self.d_ram_spark)
         grid.append(card)
 
@@ -445,7 +460,11 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_gpu_sub = _label("", "sub")
         body.append(self.d_gpu_sub)
-        self.d_gpu_spark = Sparkline(lo=0, hi=100)
+        self.d_gpu_spark = Sparkline(lo=0, hi=100, thresholds=[
+            (50, Sparkline.CLR_GOOD, "normal"),
+            (85, Sparkline.CLR_WARN, "heavy"),
+            (95, Sparkline.CLR_BAD, "max"),
+        ])
         body.append(self.d_gpu_spark)
         grid.append(card)
 
@@ -456,7 +475,11 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_bat_sub = _label("", "sub")
         body.append(self.d_bat_sub)
-        self.d_power_spark = Sparkline(lo=0, hi=60)
+        self.d_power_spark = Sparkline(lo=0, hi=60, thresholds=[
+            (25, Sparkline.CLR_GOOD, "normal"),
+            (45, Sparkline.CLR_WARN, "high"),
+            (55, Sparkline.CLR_BAD, "peak"),
+        ])
         body.append(self.d_power_spark)
         grid.append(card)
 
@@ -1330,9 +1353,17 @@ class MainWindow(Adw.ApplicationWindow):
         if sample.ram_used_gb is not None:
             self.ram_hist.append(sample.ram_used_gb)
             self.d_ram.set_text(f"{sample.ram_used_gb:.1f}")
-            self.d_ram_sub.set_text(f"{sample.ram_used_gb:.1f} / {sample.ram_total_gb:.1f} GB")
+            pct = sample.ram_used_gb / sample.ram_total_gb * 100 if sample.ram_total_gb else 0
+            state = "OK" if pct < 65 else "High" if pct < 85 else "Full"
+            self.d_ram_sub.set_text(f"{sample.ram_used_gb:.1f} / {sample.ram_total_gb:.1f} GB · {state}")
             if sample.ram_total_gb:
                 self.d_ram_spark.hi = sample.ram_total_gb
+                # Update RAM thresholds based on actual total
+                t = sample.ram_total_gb
+                self.d_ram_spark.thresholds = [
+                    (t * 0.65, Sparkline.CLR_WARN, "high"),
+                    (t * 0.85, Sparkline.CLR_BAD, "full"),
+                ]
             self.d_ram_spark.set_data(self.ram_hist, ACCENT)
 
         # GPU

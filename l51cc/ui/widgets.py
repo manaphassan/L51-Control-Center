@@ -54,13 +54,31 @@ def _text(widget: Gtk.Widget, cr, text: str, font: str, x: float, y: float, rgba
 
 
 class Sparkline(Gtk.DrawingArea):
-    """Small filled line chart that auto-scales (or uses fixed bounds)."""
+    """Small filled line chart with optional threshold indicator lines.
 
-    def __init__(self, color=ACCENT, lo: float | None = None, hi: float | None = None, height: int = 44) -> None:
+    Thresholds are drawn as coloured horizontal dashed lines with a small
+    right-aligned label, making it easy to spot when a value crosses into
+    warning or critical territory.
+    """
+
+    # Threshold colours
+    CLR_GOOD = (0.30, 0.85, 0.55)    # green
+    CLR_WARN = (1.00, 0.74, 0.20)    # amber
+    CLR_BAD  = (1.00, 0.31, 0.38)    # red
+
+    def __init__(
+        self,
+        color=ACCENT,
+        lo: float | None = None,
+        hi: float | None = None,
+        height: int = 44,
+        thresholds: list[tuple[float, tuple[float, float, float], str]] | None = None,
+    ) -> None:
         super().__init__()
         self.color = color
         self.lo, self.hi = lo, hi
         self.values: Sequence[float] = []
+        self.thresholds = thresholds or []
         self.set_content_height(height)
         self.set_hexpand(True)
         self.set_draw_func(self._draw)
@@ -82,6 +100,21 @@ class Sparkline(Gtk.DrawingArea):
             lo, hi = mid - 2, mid + 2
         pad = 3
         r, g, b = self.color
+
+        # Threshold indicator lines (drawn behind the data)
+        for tv, tc, tlabel in self.thresholds:
+            if lo <= tv <= hi:
+                ty = pad + (h - 2 * pad) * (1 - (tv - lo) / (hi - lo))
+                cr.set_source_rgba(*tc, 0.35)
+                cr.set_line_width(1)
+                cr.set_dash([4, 3])
+                cr.move_to(pad, ty)
+                cr.line_to(w - pad, ty)
+                cr.stroke()
+                cr.set_dash([])
+                # Small right-aligned label
+                _text(self, cr, tlabel, "Sans 7",
+                      w - pad - 2, ty - 1, (*tc, 0.5), align="right")
 
         # Metro: subtle horizontal reference gridlines for quick-glance context
         for frac in (0.25, 0.5, 0.75):
