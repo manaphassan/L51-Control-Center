@@ -161,6 +161,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.fan_hist: deque[float] = deque(maxlen=HISTORY)
         self.load_hist: deque[float] = deque(maxlen=HISTORY)
         self.ram_hist: deque[float] = deque(maxlen=HISTORY)
+        self.gpu_hist: deque[float] = deque(maxlen=HISTORY)
+        self.power_hist: deque[float] = deque(maxlen=HISTORY)
 
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
@@ -386,7 +388,7 @@ class MainWindow(Adw.ApplicationWindow):
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
             min_children_per_line=2,
-            max_children_per_line=3,
+            max_children_per_line=4,
             row_spacing=14,
             column_spacing=14,
         )
@@ -437,12 +439,14 @@ class MainWindow(Adw.ApplicationWindow):
         grid.append(card)
 
         # GPU memory
-        card, body = _card("GPU memory", "l51-cpu-symbolic")
+        card, body = _card("GPU", "l51-cpu-symbolic")
         card.add_css_class("metro-load")
-        row, self.d_gpu = _big_value("MB")
+        row, self.d_gpu = _big_value("%")
         body.append(row)
         self.d_gpu_sub = _label("", "sub")
         body.append(self.d_gpu_sub)
+        self.d_gpu_spark = Sparkline(lo=0, hi=100)
+        body.append(self.d_gpu_spark)
         grid.append(card)
 
         # Battery / Power
@@ -452,6 +456,8 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(row)
         self.d_bat_sub = _label("", "sub")
         body.append(self.d_bat_sub)
+        self.d_power_spark = Sparkline(lo=0, hi=60)
+        body.append(self.d_power_spark)
         grid.append(card)
 
         # Keyboard
@@ -1330,27 +1336,45 @@ class MainWindow(Adw.ApplicationWindow):
             self.d_ram_spark.set_data(self.ram_hist, ACCENT)
 
         # GPU
-        if sample.gpu_mem_used_mb is not None:
+        if sample.gpu_util is not None:
+            self.gpu_hist.append(sample.gpu_util)
+            self.d_gpu.set_text(f"{sample.gpu_util}")
+            parts = []
+            if sample.gpu_name:
+                parts.append(sample.gpu_name)
+            if sample.gpu_mem_used_mb is not None:
+                parts.append(f"{sample.gpu_mem_used_mb}/{sample.gpu_mem_total_mb} MB")
+            if sample.gpu_temp is not None:
+                parts.append(f"{sample.gpu_temp} °C")
+            self.d_gpu_sub.set_text(" · ".join(parts))
+            self.d_gpu_spark.set_data(self.gpu_hist, ACCENT)
+        elif sample.gpu_mem_used_mb is not None:
             self.d_gpu.set_text(f"{sample.gpu_mem_used_mb}")
-            self.d_gpu_sub.set_text(f"{sample.gpu_mem_used_mb} / {sample.gpu_mem_total_mb} MB \u00b7 {sample.gpu_name}")
+            self.d_gpu_sub.set_text(f"{sample.gpu_mem_used_mb} / {sample.gpu_mem_total_mb} MB · {sample.gpu_name}")
         else:
             self.d_gpu.set_text("-")
             self.d_gpu_sub.set_text("No GPU detected")
 
         # Battery / Power
+        power_w = None
         if sample.battery_percent is not None:
             self.d_bat.set_text(f"{sample.battery_percent}%")
             parts = [sample.battery_status]
             if sample.battery_watts:
                 parts.append(f"{sample.battery_watts:.1f} W")
-            self.d_bat_sub.set_text(" \u00b7 ".join(parts))
+                power_w = sample.battery_watts
+            self.d_bat_sub.set_text(" · ".join(parts))
         elif sample.ac_online is not None:
             self.d_bat.set_text("AC")
+            power_w = sample.watts
             watts_text = f"{sample.watts:.0f} W" if sample.watts else ""
-            self.d_bat_sub.set_text(f"Mains power{' \u00b7 ' + watts_text if watts_text else ''}")
+            self.d_bat_sub.set_text(f"Mains power{' · ' + watts_text if watts_text else ''}")
         else:
             self.d_bat.set_text("-")
             self.d_bat_sub.set_text("")
+        if power_w is not None:
+            self.power_hist.append(power_w)
+            self.d_power_spark.set_data(self.power_hist, heat_color(min(power_w, 60) / 60))
 
         # status chip: why performance is (or is not) limited
         chip = self.d_status_chip

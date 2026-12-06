@@ -39,10 +39,12 @@ class Sample:
     # RAM
     ram_used_gb: float | None = None
     ram_total_gb: float | None = None
-    # GPU memory
+    # GPU
     gpu_mem_used_mb: int | None = None
     gpu_mem_total_mb: int | None = None
     gpu_name: str = ""
+    gpu_util: int | None = None      # utilization 0-100%
+    gpu_temp: int | None = None      # temperature °C
     # Battery / AC
     battery_percent: int | None = None
     battery_status: str = ""        # "Charging", "Discharging", "Full", "Not charging"
@@ -85,22 +87,27 @@ def _read_ram() -> tuple[float, float] | None:
         return None
 
 
-def _read_gpu() -> tuple[int, int, str] | None:
-    """Return (used_mb, total_mb, name). Tries NVIDIA first, then AMD sysfs."""
+def _read_gpu() -> tuple[int, int, str, int | None, int | None] | None:
+    """Return (used_mb, total_mb, name, util_percent, temp_c). Tries NVIDIA first, then AMD sysfs."""
     import shutil
     import subprocess
 
     if shutil.which("nvidia-smi"):
         try:
             r = subprocess.run(
-                ["nvidia-smi", "--query-gpu=memory.used,memory.total,gpu_name",
+                ["nvidia-smi",
+                 "--query-gpu=memory.used,memory.total,gpu_name,utilization.gpu,temperature.gpu",
                  "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=3,
             )
             if r.returncode == 0:
-                parts = r.stdout.strip().split(", ")
+                parts = [p.strip() for p in r.stdout.strip().split(", ")]
+                if len(parts) >= 5:
+                    util = int(parts[3]) if parts[3] not in ("[N/A]", "") else None
+                    temp = int(parts[4]) if parts[4] not in ("[N/A]", "") else None
+                    return (int(parts[0]), int(parts[1]), parts[2], util, temp)
                 if len(parts) >= 3:
-                    return (int(parts[0]), int(parts[1]), parts[2])
+                    return (int(parts[0]), int(parts[1]), parts[2], None, None)
         except (subprocess.TimeoutExpired, ValueError):
             pass
     # AMD / Intel via sysfs
@@ -109,9 +116,16 @@ def _read_gpu() -> tuple[int, int, str] | None:
             used = int(open(path).read()) // (1024 * 1024)
             total_path = path.replace("used", "total")
             total = int(open(total_path).read()) // (1024 * 1024) if os.path.exists(total_path) else 0
-            name_path = path.rsplit("/", 1)[0] + "/product_name"
+            dev = path.rsplit("/", 1)[0]
+            name_path = dev + "/product_name"
             name = open(name_path).read().strip() if os.path.exists(name_path) else "GPU"
-            return (used, total, name)
+            # AMD gpu_busy_percent
+            busy_path = dev + "/gpu_busy_percent"
+            util = int(open(busy_path).read()) if os.path.exists(busy_path) else None
+            temp_path = dev + "/hwmon/hwmon*/temp1_input"
+            temps = glob.glob(temp_path)
+            temp = int(open(temps[0]).read()) // 1000 if temps else None
+            return (used, total, name, util, temp)
         except (OSError, ValueError):
             continue
     return None
@@ -211,7 +225,7 @@ class Sampler:
         # GPU
         gpu = _read_gpu()
         if gpu:
-            s.gpu_mem_used_mb, s.gpu_mem_total_mb, s.gpu_name = gpu
+            s.gpu_mem_used_mb, s.gpu_mem_total_mb, s.gpu_name, s.gpu_util, s.gpu_temp = gpu
         # Battery / AC
         bat = _read_battery()
         if bat:
