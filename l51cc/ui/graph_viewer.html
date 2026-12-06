@@ -61,7 +61,7 @@
 
 <div id="graph-frame">
   <canvas id="canvas"></canvas>
-  <div id="zoom-badge">100%</div>
+  <div id="zoom-badge">50%</div>
 </div>
 
 <div id="sidebar">
@@ -112,7 +112,7 @@ let selectedNode = null, hoveredNode = null;
 let hiddenCommunities = new Set();
 
 // --- Camera ---
-let cam = { x: 0, y: 0, zoom: 1 };
+let cam = { x: 0, y: 0, zoom: 0.5 };
 let dragNode = null, dragOffset = { x: 0, y: 0 };
 let isPanning = false, panStart = { x: 0, y: 0 }, camStart = { x: 0, y: 0 };
 
@@ -144,7 +144,8 @@ function initPhysics() {
   _fitScheduled = true; // auto-fit after physics settles
 }
 
-// --- Auto-fit: zoom so all nodes fill the canvas with padding ---
+// --- Auto-fit: center the graph and zoom to 50% by default ---
+const DEFAULT_ZOOM = 0.5;
 let _fitScheduled = false;
 function fitToFrame() {
   if (nodes.length === 0) return;
@@ -158,10 +159,13 @@ function fitToFrame() {
   }
   if (!isFinite(minX)) return;
   const gw = maxX - minX || 1, gh = maxY - minY || 1;
-  const pad = 40; // px padding
+  const pad = 40;
   const scaleX = (W - pad * 2) / gw, scaleY = (H - pad * 2) / gh;
-  cam.zoom = Math.min(scaleX, scaleY, 2.5); // cap so tiny graphs don't over-zoom
-  cam.zoom = Math.max(cam.zoom, 0.1);
+  const fitZoom = Math.min(scaleX, scaleY, 2.5);
+  // Use the smaller of fit-zoom and 50% — ensures the whole graph is
+  // visible but never starts zoomed in past the default overview level.
+  cam.zoom = Math.min(fitZoom, DEFAULT_ZOOM);
+  cam.zoom = Math.max(cam.zoom, 0.05);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   cam.x = -cx * cam.zoom;
   cam.y = -cy * cam.zoom;
