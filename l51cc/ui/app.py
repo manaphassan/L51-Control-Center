@@ -12,7 +12,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .. import __version__, control, hotkeys, scenes  # noqa: E402
 from ..actions import all_actions, game_mode_on, game_mode_toggle  # noqa: E402
@@ -384,11 +384,13 @@ class MainWindow(Adw.ApplicationWindow):
         root.append(self.d_scene_flow)
         self._fill_scene_tiles()
 
-        grid = Gtk.Grid(
-            column_spacing=12,
+        grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            min_children_per_line=3,
+            max_children_per_line=3,
             row_spacing=12,
-            column_homogeneous=True,
-            hexpand=True,
+            column_spacing=12,
         )
         root.append(grid)
 
@@ -399,6 +401,7 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_temp = _big_value("°C")
         body.append(row)
         self.d_temp_sub = _label("", "sub")
+        self.d_temp_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_temp_sub)
         self.d_temp_spark = Sparkline(lo=30, hi=100, thresholds=[
             (60, Sparkline.CLR_GOOD, "good"),
@@ -406,7 +409,7 @@ class MainWindow(Adw.ApplicationWindow):
             (90, Sparkline.CLR_BAD, "hot"),
         ])
         body.append(self.d_temp_spark)
-        grid.attach(card, 0, 0, 1, 1)
+        grid.append(card)
 
         # Fans
         card, body = _card("Fans", "l51-fan-symbolic")
@@ -414,6 +417,7 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_fan = _big_value("%")
         body.append(row)
         self.d_fan_sub = _label("", "sub")
+        self.d_fan_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_fan_sub)
         self.d_fan_spark = Sparkline(lo=0, hi=100, thresholds=[
             (50, Sparkline.CLR_GOOD, "quiet"),
@@ -421,7 +425,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_fan_spark)
-        grid.attach(card, 1, 0, 1, 1)
+        grid.append(card)
 
         # CPU load
         card, body = _card("CPU load", "l51-wave-symbolic")
@@ -429,6 +433,7 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_load = _big_value("%")
         body.append(row)
         self.d_load_sub = _label("", "sub")
+        self.d_load_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_load_sub)
         self.d_load_spark = Sparkline(lo=0, hi=100, thresholds=[
             (50, Sparkline.CLR_GOOD, "normal"),
@@ -436,7 +441,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_load_spark)
-        grid.attach(card, 2, 0, 1, 1)
+        grid.append(card)
 
         # RAM
         card, body = _card("Memory", "l51-cpu-symbolic")
@@ -444,13 +449,14 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_ram = _big_value("GB")
         body.append(row)
         self.d_ram_sub = _label("", "sub")
+        self.d_ram_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_ram_sub)
         self.d_ram_spark = Sparkline(lo=0, hi=16, thresholds=[
             (10, Sparkline.CLR_WARN, "high"),
             (14, Sparkline.CLR_BAD, "full"),
         ])
         body.append(self.d_ram_spark)
-        grid.attach(card, 0, 1, 1, 1)
+        grid.append(card)
 
         # GPU memory
         card, body = _card("GPU", "l51-cpu-symbolic")
@@ -458,6 +464,7 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_gpu = _big_value("%")
         body.append(row)
         self.d_gpu_sub = _label("", "sub")
+        self.d_gpu_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_gpu_sub)
         self.d_gpu_spark = Sparkline(lo=0, hi=100, thresholds=[
             (50, Sparkline.CLR_GOOD, "normal"),
@@ -465,7 +472,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_gpu_spark)
-        grid.attach(card, 1, 1, 1, 1)
+        grid.append(card)
 
         # Battery / Power
         card, body = _card("Power", "l51-bolt-symbolic")
@@ -473,6 +480,7 @@ class MainWindow(Adw.ApplicationWindow):
         row, self.d_bat = _big_value("")
         body.append(row)
         self.d_bat_sub = _label("", "sub")
+        self.d_bat_sub.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.d_bat_sub)
         self.d_power_spark = Sparkline(lo=0, hi=60, thresholds=[
             (25, Sparkline.CLR_GOOD, "normal"),
@@ -480,7 +488,7 @@ class MainWindow(Adw.ApplicationWindow):
             (55, Sparkline.CLR_BAD, "peak"),
         ])
         body.append(self.d_power_spark)
-        grid.attach(card, 2, 1, 1, 1)
+        grid.append(card)
 
         # Keyboard
         card, body = _card("Keyboard lighting", "l51-keyboard-symbolic")
@@ -500,7 +508,7 @@ class MainWindow(Adw.ApplicationWindow):
         edit.connect("clicked", lambda *_: self.go_to("keyboard"))
         edit.set_halign(Gtk.Align.START)
         body.append(edit)
-        grid.attach(card, 0, 2, 1, 1)
+        grid.append(card)
 
         # Power
         card, body = _card("CPU power", "l51-bolt-symbolic")
@@ -524,7 +532,7 @@ class MainWindow(Adw.ApplicationWindow):
             chips.append(b)
             self.d_profile_btns[key] = b
         body.append(chips)
-        grid.attach(card, 1, 2, 1, 1)
+        grid.append(card)
 
         # Session summary (recorded by the tray)
         card, body = _card("This session", "l51-health-symbolic")
@@ -551,7 +559,7 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(stats)
         self.d_session_note = _label("", "sub", wrap=True)
         body.append(self.d_session_note)
-        grid.attach(card, 2, 2, 1, 1)
+        grid.append(card)
         return root
 
     # --- scenes on the dashboard
