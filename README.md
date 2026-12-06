@@ -48,7 +48,8 @@ kernel modules (`clevo_acpi`, `clevo_wmi`, `tuxedo_keyboard`, `tuxedo_io`), whic
 |---|---|
 | ![Scenes](docs/screenshots/scenes.png) | ![Keyboard](docs/screenshots/keyboard.png) |
 | ![Fans](docs/screenshots/fans.png) | ![Hotkeys](docs/screenshots/hotkeys.png) |
-| ![Huion Keydial](docs/screenshots/huion.png) | ![Health](docs/screenshots/health.png) |
+| ![Git workspace](docs/screenshots/git.png) | ![Health](docs/screenshots/health.png) |
+| ![Huion Keydial](docs/screenshots/huion.png) | |
 
 ## Install
 
