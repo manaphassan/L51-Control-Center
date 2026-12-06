@@ -14,7 +14,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
+
+try:
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import WebKit  # noqa: E402
+    HAS_WEBKIT = True
+except (ValueError, ImportError):
+    HAS_WEBKIT = False
 
 from .. import control  # noqa: E402
 
@@ -188,6 +195,94 @@ def _icon_btn(icon: str, tooltip: str, callback) -> Gtk.Button:
 
 
 # --------------------------------------------------------------------------- #
+# Fullscreen graph viewer window
+# --------------------------------------------------------------------------- #
+
+class _GraphWindow(Adw.Window):
+    """A dedicated window for the interactive graph, with zoom and navigation."""
+
+    def __init__(self, parent: Gtk.Window, html_path: str, project_name: str) -> None:
+        super().__init__(
+            transient_for=parent,
+            title=f"{project_name} — Knowledge Graph",
+            default_width=1200,
+            default_height=800,
+        )
+        if not HAS_WEBKIT:
+            return
+
+        toolbar = Adw.ToolbarView()
+
+        # Header bar with controls
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(
+            title=f"{project_name}",
+            subtitle="Knowledge Graph",
+        ))
+
+        # Zoom controls
+        zoom_box = Gtk.Box(spacing=4)
+        zoom_out = Gtk.Button.new_from_icon_name("zoom-out-symbolic")
+        zoom_out.add_css_class("flat")
+        zoom_out.set_tooltip_text("Zoom out")
+        zoom_in = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
+        zoom_in.add_css_class("flat")
+        zoom_in.set_tooltip_text("Zoom in")
+        zoom_reset = Gtk.Button.new_from_icon_name("zoom-fit-best-symbolic")
+        zoom_reset.add_css_class("flat")
+        zoom_reset.set_tooltip_text("Reset zoom")
+
+        self._zoom_level = 1.0
+        self._webview = WebKit.WebView()
+        self._webview.set_background_color(Gdk.RGBA(red=0.07, green=0.07, blue=0.09, alpha=1.0))
+
+        zoom_out.connect("clicked", self._on_zoom, -0.15)
+        zoom_in.connect("clicked", self._on_zoom, 0.15)
+        zoom_reset.connect("clicked", self._on_zoom_reset)
+        zoom_box.append(zoom_out)
+        zoom_box.append(zoom_reset)
+        zoom_box.append(zoom_in)
+        header.pack_end(zoom_box)
+
+        # Open in browser button
+        browser_btn = Gtk.Button.new_from_icon_name("emblem-web-symbolic")
+        browser_btn.add_css_class("flat")
+        browser_btn.set_tooltip_text("Open in browser")
+        browser_btn.connect(
+            "clicked",
+            lambda *_: subprocess.Popen(
+                ["xdg-open", html_path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            ),
+        )
+        header.pack_end(browser_btn)
+
+        toolbar.add_top_bar(header)
+
+        # WebView
+        self._webview.set_vexpand(True)
+        self._webview.set_hexpand(True)
+        self._webview.load_uri(Path(html_path).as_uri())
+        toolbar.set_content(self._webview)
+
+        self.set_content(toolbar)
+
+    def _on_zoom(self, _btn, delta: float) -> None:
+        self._zoom_level = max(0.25, min(3.0, self._zoom_level + delta))
+        self._webview.set_zoom_level(self._zoom_level)
+
+    def _on_zoom_reset(self, *_a) -> None:
+        self._zoom_level = 1.0
+        self._webview.set_zoom_level(1.0)
+
+    @classmethod
+    def present_for(cls, parent: Gtk.Window, html_path: str, project_name: str) -> None:
+        """Create and show the graph window."""
+        win = cls(parent, html_path, project_name)
+        win.present()
+
+
+# --------------------------------------------------------------------------- #
 # Project detail subpage
 # --------------------------------------------------------------------------- #
 
@@ -312,7 +407,7 @@ class _ProjectDetail(Gtk.Box):
                 changes_grp.add(row)
             self.append(changes_grp)
 
-        # Graph info
+        # Graph info + embedded viewer
         if project["has_graph"]:
             graph_grp = Adw.PreferencesGroup(title="Knowledge graph")
             graph_row = Adw.ActionRow(
@@ -324,14 +419,39 @@ class _ProjectDetail(Gtk.Box):
                 for lang in project["languages"][:6]:
                     lang_box.append(_label(lang, ["provider-badge"]))
                 graph_row.add_suffix(lang_box)
-            graph_grp.add(graph_row)
 
             graph_html = Path(pa) / "graphify-out" / "graph.html"
+            btn_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
             if graph_html.is_file():
-                view_btn = Gtk.Button(label="View Graph")
-                view_btn.add_css_class("pill")
-                view_btn.connect("clicked", lambda *_, f=str(graph_html): self._xdg_open(f))
-                graph_row.add_suffix(view_btn)
+                browser_btn = Gtk.Button(label="Open in Browser")
+                browser_btn.add_css_class("pill")
+                browser_btn.connect("clicked", lambda *_, f=str(graph_html): self._xdg_open(f))
+                btn_box.append(browser_btn)
+                if HAS_WEBKIT:
+                    fullscreen_btn = Gtk.Button(label="Fullscreen")
+                    fullscreen_btn.add_css_class("pill")
+                    fullscreen_btn.connect(
+                        "clicked",
+                        lambda *_, f=str(graph_html): _GraphWindow.present_for(self.get_root(), f, project["name"]),
+                    )
+                    btn_box.append(fullscreen_btn)
+            graph_row.add_suffix(btn_box)
+            graph_grp.add(graph_row)
+
+            # Embedded graph viewer
+            if graph_html.is_file() and HAS_WEBKIT:
+                web_row = Adw.PreferencesRow()
+                web_row.set_activatable(False)
+                webview = WebKit.WebView()
+                webview.set_size_request(-1, 420)
+                webview.load_uri(graph_html.as_uri())
+                # Transparent background so it blends with the dark theme
+                webview.set_background_color(Gdk.RGBA(red=0, green=0, blue=0, alpha=0))
+                web_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                web_frame.add_css_class("card")
+                web_frame.append(webview)
+                web_row.set_child(web_frame)
+                graph_grp.add(web_row)
 
             self.append(graph_grp)
 
