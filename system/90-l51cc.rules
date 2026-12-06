@@ -7,5 +7,11 @@ SUBSYSTEM=="tuxedo_io", KERNEL=="tuxedo_io", GROUP="wheel", MODE="0660"
 # Keyboard backlight LED class devices (white or per-zone RGB)
 ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/sh -c 'for f in brightness multi_intensity; do [ -e /sys%p/$$f ] && chgrp wheel /sys%p/$$f && chmod g+w /sys%p/$$f; done; true'"
 
+# Hotkey service: grant the logged-in user access to keyboard input devices
+# (the user must also be in the 'input' group, or these rules grant access)
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="AT Translated Set 2 keyboard", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="TUXEDO Keyboard", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Intel HID events", TAG+="uaccess"
+
 # Virtual keyboard used by the hotkey service (re-injects keys it does not handle)
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
