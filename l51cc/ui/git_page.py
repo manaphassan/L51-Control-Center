@@ -365,6 +365,7 @@ class _ProjectDetail(Gtk.Box):
         pa = project["path"]
 
         # Breadcrumb bar: ◀ Git  ›  project-name  ›  path
+        # Breadcrumb bar: ◀ Git  ›  project-name  ›  path
         breadcrumb = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         breadcrumb.set_margin_bottom(4)
 
@@ -379,11 +380,13 @@ class _ProjectDetail(Gtk.Box):
         git_link.connect("clicked", lambda *_: go_back())
         breadcrumb.append(git_link)
 
-        sep1 = _label("›", ["sub"])
+        sep1 = _label("\u203a", ["sub"])
         sep1.set_opacity(0.4)
         breadcrumb.append(sep1)
 
-        breadcrumb.append(_label(project["name"], ["section-title"]))
+        name_lbl = _label(project["name"], ["section-title"])
+        name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        breadcrumb.append(name_lbl)
 
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
@@ -391,25 +394,31 @@ class _ProjectDetail(Gtk.Box):
 
         path_lbl = _label(pa, ["sub"])
         path_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        path_lbl.set_max_width_chars(35)
+        path_lbl.set_tooltip_text(pa)
         breadcrumb.append(path_lbl)
         self.append(breadcrumb)
 
-        # Status banner
-        banner = Gtk.Box(spacing=16)
+        # Status banner — vertical layout so actions wrap below on narrow windows
+        banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         banner.add_css_class("card")
         banner.add_css_class("stat-card")
         banner.add_css_class("metro-kbd" if project["status"] == "clean" else "metro-temp")
+
+        status_row = Gtk.Box(spacing=12)
         dot = _dot(_status_css(project["status"]), 16)
-        banner.append(dot)
+        status_row.append(dot)
 
         info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
         status_text = {
-            "clean": "Clean — nothing to commit",
+            "clean": "Clean \u2014 nothing to commit",
             "dirty": f"{project['uncommitted']} uncommitted change{'s' if project['uncommitted'] != 1 else ''}",
             "no-repo": "Not a git repository",
             "error": "Error reading repository",
         }.get(project["status"], project["status"])
-        info_col.append(_label(status_text, ["section-title"]))
+        status_title = _label(status_text, ["section-title"])
+        status_title.set_wrap(True)
+        info_col.append(status_title)
 
         detail_parts = []
         if project["branch"]:
@@ -419,10 +428,12 @@ class _ProjectDetail(Gtk.Box):
         if project["total_commits"]:
             detail_parts.append(f"{project['total_commits']:,} commits")
         if detail_parts:
-            info_col.append(_label(" · ".join(detail_parts), ["sub"]))
-        banner.append(info_col)
+            info_col.append(_label(" \u00b7 ".join(detail_parts), ["sub"]))
+        status_row.append(info_col)
+        banner.append(status_row)
 
-        actions = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        actions = Gtk.Box(spacing=6)
+        actions.set_halign(Gtk.Align.END)
         if project["has_remote"]:
             pull_btn = Gtk.Button(label="Pull")
             pull_btn.add_css_class("pill")
@@ -448,8 +459,15 @@ class _ProjectDetail(Gtk.Box):
         if project["status"] in ("no-repo", "error"):
             return
 
-        # Metrics row
-        metrics = Gtk.Box(spacing=12, homogeneous=True)
+        # Metrics — FlowBox wraps to next row on narrow windows
+        metrics = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            min_children_per_line=2,
+            max_children_per_line=4,
+            row_spacing=10,
+            column_spacing=10,
+        )
         for title, value, accent in [
             ("BRANCH", project["branch"], "metro-load"),
             ("COMMITS", f"{project['total_commits']:,}", "metro-fan"),
@@ -462,7 +480,8 @@ class _ProjectDetail(Gtk.Box):
             card.add_css_class(accent)
             card.append(_label(title, ["card-title"]))
             val_lbl = _label(value, ["big-number"])
-            val_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            val_lbl.set_wrap(True)
+            val_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             card.append(val_lbl)
             metrics.append(card)
         self.append(metrics)
