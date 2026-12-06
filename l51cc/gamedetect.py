@@ -38,8 +38,13 @@ def match_game(cmd: str) -> str | None:
     if m:
         return m.group(1)
     head = cmd.split(" ", 1)[0].rsplit("/", 1)[-1]
-    if head in ("gamescope", "lutris-wrapper"):
-        return "Gamescope session" if head == "gamescope" else "Lutris game"
+    if head in _WRAPPERS:
+        return {
+            "gamescope": "Gamescope session",
+            "lutris-wrapper": "Lutris game",
+            "heroic": "Heroic game",
+            "gamemoderun": "GameMode game",
+        }[head]
     return None
 
 

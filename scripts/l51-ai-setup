@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+G="${HOME}/.local/bin/graphify"
+[[ -x "$G" ]] || { echo "graphify not found"; exit 1; }
+for d in "${@:-.}"; do
+  d="$(realpath "$d")"
+  [[ -d "$d" ]] || { echo "Not a dir: $d"; continue; }
+  n="$(basename "$d")"
+  echo "=== $n ==="
+  if [[ -f "$d/graphify-out/graph.json" ]]; then
+    "$G" update "$d" --code-only 2>&1 | tail -3
+  else
+    "$G" extract "$d" --code-only 2>&1 | tail -3
+    "$G" cluster-only "$d" 2>&1 | tail -1
+  fi
+  [[ -d "$d/.git" ]] && (cd "$d" && "$G" hook install 2>&1 | head -2)
+  (cd "$d" && "$G" install --platform agents --project 2>&1 | grep skill)
+  [[ -f "$d/.gitignore" ]] && grep -q graphify-out "$d/.gitignore" || echo -e "\ngraphify-out/" >> "$d/.gitignore"
+  echo "Done: $n"
+  echo ""
+done

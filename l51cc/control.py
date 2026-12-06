@@ -48,8 +48,10 @@ def save_config(**updates) -> None:
     cfg = load_config()
     cfg.update(updates)
     os.makedirs(_CONFIG_DIR, exist_ok=True)
-    with open(_CONFIG_FILE, "w") as f:
+    tmp = _CONFIG_FILE + ".tmp"
+    with open(tmp, "w") as f:
         json.dump(cfg, f, indent=2)
+    os.replace(tmp, _CONFIG_FILE)
 
 
 def kbd_state(kbd: Keyboard) -> dict:

@@ -41,6 +41,10 @@ LANG_MAP = {
 }
 REFRESH_SECONDS = 15
 
+# Cache parsed graph.json stats keyed by (path, mtime) to avoid re-parsing
+# multi-MB files every refresh cycle.
+_graph_cache: dict[tuple[str, float], dict] = {}
+
 # Dark-themed HTML wrapper for rendered markdown
 _MD_HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -158,29 +162,49 @@ def _check_project(path: str) -> dict:
             if len(parts) == 2:
                 info["ahead"], info["behind"] = int(parts[0]), int(parts[1])
 
-        # Graphify
+        # Graphify — use mtime-keyed cache to avoid re-parsing large files
         gj = Path(path) / "graphify-out" / "graph.json"
         if gj.is_file():
             info["has_graph"] = True
-            info["graph_updated"] = time.strftime(
-                "%Y-%m-%d %H:%M", time.localtime(gj.stat().st_mtime)
-            )
-            d = json.loads(gj.read_text())
-            info["nodes"] = len(d.get("nodes", []))
-            info["edges"] = len(d.get("links", []))
-            communities: set[int] = set()
-            langs: set[str] = set()
-            for n in d.get("nodes", []):
-                c = n.get("community")
-                if c is not None:
-                    communities.add(c)
-                src = n.get("source_file", "")
-                if "." in src:
-                    ext = src.rsplit(".", 1)[-1].lower()
-                    if ext in LANG_MAP:
-                        langs.add(LANG_MAP[ext])
-            info["communities"] = len(communities)
-            info["languages"] = sorted(langs)
+            mtime = gj.stat().st_mtime
+            cache_key = (str(gj), mtime)
+            if cache_key in _graph_cache:
+                info.update(_graph_cache[cache_key])
+            else:
+                # Evict stale entries for this path (different mtime)
+                for k in [k for k in _graph_cache if k[0] == str(gj)]:
+                    del _graph_cache[k]
+                info["graph_updated"] = time.strftime(
+                    "%Y-%m-%d %H:%M", time.localtime(mtime)
+                )
+                d = json.loads(gj.read_text())
+                info["nodes"] = len(d.get("nodes", []))
+                info["edges"] = len(d.get("links", []))
+                communities: set[int] = set()
+                langs: set[str] = set()
+                for n in d.get("nodes", []):
+                    c = n.get("community")
+                    if c is not None:
+                        communities.add(c)
+                    src = n.get("source_file", "")
+                    if "." in src:
+                        ext = src.rsplit(".", 1)[-1].lower()
+                        if ext in LANG_MAP:
+                            langs.add(LANG_MAP[ext])
+                info["communities"] = len(communities)
+                info["languages"] = sorted(langs)
+                _graph_cache[cache_key] = {
+                    "graph_updated": info["graph_updated"],
+                    "nodes": info["nodes"],
+                    "edges": info["edges"],
+                    "communities": info["communities"],
+                    "languages": info["languages"],
+                }
+        else:
+            # Graph file removed — clear any stale cache entries for this path
+            gj_str = str(gj)
+            for k in [k for k in _graph_cache if k[0] == gj_str]:
+                del _graph_cache[k]
 
         # README
         for name in ("README.md", "README.rst", "README.txt", "README"):
@@ -234,8 +258,10 @@ def _create_graph_webview(graph_json_path: str, height: int = 500) -> "WebKit.We
         return None
 
     viewer_html = Path(GRAPH_VIEWER_HTML).read_text()
-    # Inject graph data before the closing </script>
-    inject = f"\nwindow.__GRAPH_DATA__ = {graph_data};\n"
+    # Escape </  as <\/  to prevent the browser from closing the <script>
+    # tag early when the JSON happens to contain a "</script>" sequence.
+    safe_data = graph_data.replace("</", "<\\/")
+    inject = f"\nwindow.__GRAPH_DATA__ = {safe_data};\n"
     viewer_html = viewer_html.replace(
         "loadGraph();",
         inject + "loadGraph();",

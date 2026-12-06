@@ -98,7 +98,7 @@ function resize() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 resize();
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => { resize(); requestDraw(); });
 
 // --- Data ---
 let nodes = [], links = [], communities = {};
@@ -315,6 +315,7 @@ canvas.addEventListener('mousedown', e => {
     panStart.x = e.offsetX; panStart.y = e.offsetY;
     camStart.x = cam.x; camStart.y = cam.y;
   }
+  requestDraw();
 });
 
 canvas.addEventListener('mousemove', e => {
@@ -337,6 +338,7 @@ canvas.addEventListener('mousemove', e => {
       } else {
         tooltip.style.display = 'none';
       }
+      requestDraw();
     }
     if (hoveredNode) {
       tooltip.style.left = (e.clientX + 14) + 'px';
@@ -369,6 +371,7 @@ canvas.addEventListener('wheel', e => {
   cam.zoom = Math.max(0.1, Math.min(8, cam.zoom * factor));
   cam.x = mx - W/2 - wx * cam.zoom;
   cam.y = my - H/2 - wy * cam.zoom;
+  requestDraw();
 }, { passive: false });
 
 // --- Info panel ---
@@ -401,7 +404,7 @@ function updateInfoPanel(n) {
 // --- Search ---
 document.getElementById('search').addEventListener('input', function() {
   const q = this.value.toLowerCase().trim();
-  if (!q) { hoveredNode = null; return; }
+  if (!q) { hoveredNode = null; requestDraw(); return; }
   const match = nodes.find(n => n.label.toLowerCase().includes(q));
   if (match) {
     hoveredNode = match;
@@ -410,6 +413,7 @@ document.getElementById('search').addEventListener('input', function() {
     cam.x = -match.x * cam.zoom;
     cam.y = -match.y * cam.zoom;
     updateInfoPanel(match);
+    requestDraw();
   }
 });
 
@@ -429,6 +433,7 @@ function buildLegend() {
       if (hiddenCommunities.has(+id)) hiddenCommunities.delete(+id);
       else hiddenCommunities.add(+id);
       div.classList.toggle('dimmed');
+      requestDraw();
     };
     list.appendChild(div);
   }
@@ -480,14 +485,19 @@ async function loadGraph() {
 
   initPhysics();
   buildLegend();
-  loop();
+  requestDraw();
 }
 
 // --- Animation loop ---
+let _animating = false;
+function requestDraw() {
+  if (!_animating) { _animating = true; requestAnimationFrame(loop); }
+}
 function loop() {
   tickPhysics();
   draw();
-  requestAnimationFrame(loop);
+  _animating = SIM.alpha >= SIM.alphaMin || dragNode || isPanning;
+  if (_animating) requestAnimationFrame(loop);
 }
 
 loadGraph();
