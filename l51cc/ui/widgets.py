@@ -71,7 +71,7 @@ class Sparkline(Gtk.DrawingArea):
         color=ACCENT,
         lo: float | None = None,
         hi: float | None = None,
-        height: int = 44,
+        height: int = 36,
         thresholds: list[tuple[float, tuple[float, float, float], str]] | None = None,
     ) -> None:
         super().__init__()
@@ -81,6 +81,7 @@ class Sparkline(Gtk.DrawingArea):
         self.thresholds = thresholds or []
         self.set_content_height(height)
         self.set_hexpand(True)
+        self.set_vexpand(True)
         self.set_draw_func(self._draw)
 
     def set_data(self, values: Sequence[float], color=None) -> None:

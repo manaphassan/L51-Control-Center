@@ -388,9 +388,9 @@ class MainWindow(Adw.ApplicationWindow):
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
             min_children_per_line=2,
-            max_children_per_line=4,
-            row_spacing=14,
-            column_spacing=14,
+            max_children_per_line=3,
+            row_spacing=12,
+            column_spacing=12,
         )
         root.append(grid)
 
