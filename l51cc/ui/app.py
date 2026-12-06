@@ -384,15 +384,14 @@ class MainWindow(Adw.ApplicationWindow):
         root.append(self.d_scene_flow)
         self._fill_scene_tiles()
 
-        grid = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            homogeneous=True,
-            min_children_per_line=2,
-            max_children_per_line=3,
-            row_spacing=12,
+        grid = Gtk.Grid(
             column_spacing=12,
+            row_spacing=12,
+            column_homogeneous=True,
+            hexpand=True,
         )
         root.append(grid)
+
 
         # CPU temperature
         card, body = _card("CPU temperature", "l51-cpu-symbolic")
@@ -407,7 +406,7 @@ class MainWindow(Adw.ApplicationWindow):
             (90, Sparkline.CLR_BAD, "hot"),
         ])
         body.append(self.d_temp_spark)
-        grid.append(card)
+        grid.attach(card, 0, 0, 1, 1)
 
         # Fans
         card, body = _card("Fans", "l51-fan-symbolic")
@@ -422,7 +421,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_fan_spark)
-        grid.append(card)
+        grid.attach(card, 1, 0, 1, 1)
 
         # CPU load
         card, body = _card("CPU load", "l51-wave-symbolic")
@@ -437,7 +436,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_load_spark)
-        grid.append(card)
+        grid.attach(card, 2, 0, 1, 1)
 
         # RAM
         card, body = _card("Memory", "l51-cpu-symbolic")
@@ -451,7 +450,7 @@ class MainWindow(Adw.ApplicationWindow):
             (14, Sparkline.CLR_BAD, "full"),
         ])
         body.append(self.d_ram_spark)
-        grid.append(card)
+        grid.attach(card, 0, 1, 1, 1)
 
         # GPU memory
         card, body = _card("GPU", "l51-cpu-symbolic")
@@ -466,7 +465,7 @@ class MainWindow(Adw.ApplicationWindow):
             (95, Sparkline.CLR_BAD, "max"),
         ])
         body.append(self.d_gpu_spark)
-        grid.append(card)
+        grid.attach(card, 1, 1, 1, 1)
 
         # Battery / Power
         card, body = _card("Power", "l51-bolt-symbolic")
@@ -481,7 +480,7 @@ class MainWindow(Adw.ApplicationWindow):
             (55, Sparkline.CLR_BAD, "peak"),
         ])
         body.append(self.d_power_spark)
-        grid.append(card)
+        grid.attach(card, 2, 1, 1, 1)
 
         # Keyboard
         card, body = _card("Keyboard lighting", "l51-keyboard-symbolic")
@@ -501,7 +500,7 @@ class MainWindow(Adw.ApplicationWindow):
         edit.connect("clicked", lambda *_: self.go_to("keyboard"))
         edit.set_halign(Gtk.Align.START)
         body.append(edit)
-        grid.append(card)
+        grid.attach(card, 0, 2, 1, 1)
 
         # Power
         card, body = _card("CPU power", "l51-bolt-symbolic")
@@ -525,7 +524,7 @@ class MainWindow(Adw.ApplicationWindow):
             chips.append(b)
             self.d_profile_btns[key] = b
         body.append(chips)
-        grid.append(card)
+        grid.attach(card, 1, 2, 1, 1)
 
         # Session summary (recorded by the tray)
         card, body = _card("This session", "l51-health-symbolic")
@@ -552,7 +551,7 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(stats)
         self.d_session_note = _label("", "sub", wrap=True)
         body.append(self.d_session_note)
-        grid.append(card)
+        grid.attach(card, 2, 2, 1, 1)
         return root
 
     # --- scenes on the dashboard
