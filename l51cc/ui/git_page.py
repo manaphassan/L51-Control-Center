@@ -23,6 +23,12 @@ try:
 except (ValueError, ImportError):
     HAS_WEBKIT = False
 
+try:
+    import markdown as _md
+    HAS_MARKDOWN = True
+except ImportError:
+    HAS_MARKDOWN = False
+
 from .. import control  # noqa: E402
 
 GRAPHIFY_BIN = os.path.expanduser("~/.local/bin/graphify")
@@ -32,6 +38,37 @@ LANG_MAP = {
     "sh": "Bash", "css": "CSS", "html": "HTML", "md": "Markdown",
 }
 REFRESH_SECONDS = 15
+
+# Dark-themed HTML wrapper for rendered markdown
+_MD_HTML_TEMPLATE = """
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root { color-scheme: dark; }
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px; line-height: 1.6; color: #ccc;
+  background: transparent; margin: 16px 20px;
+}
+h1 { font-size: 22px; font-weight: 300; border-bottom: 1px solid #333; padding-bottom: 8px; color: #eee; }
+h2 { font-size: 18px; font-weight: 400; color: #ddd; margin-top: 24px; }
+h3 { font-size: 15px; font-weight: 600; color: #ccc; }
+a { color: #9d7fff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { background: #1e2030; padding: 2px 6px; border-radius: 3px; font-size: 13px; }
+pre { background: #1e2030; padding: 12px 16px; border-radius: 3px; overflow-x: auto; border-left: 3px solid #6c3fff; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%%; margin: 12px 0; }
+th, td { border: 1px solid #333; padding: 6px 12px; text-align: left; }
+th { background: #1e2030; font-weight: 600; }
+blockquote { border-left: 3px solid #6c3fff; margin: 12px 0; padding: 4px 16px; opacity: 0.8; }
+img { max-width: 100%%; border-radius: 4px; }
+ul, ol { padding-left: 24px; }
+li { margin: 4px 0; }
+hr { border: none; border-top: 1px solid #333; margin: 20px 0; }
+</style></head><body>
+%s
+</body></html>
+"""
 
 
 # --------------------------------------------------------------------------- #
@@ -295,20 +332,35 @@ class _ProjectDetail(Gtk.Box):
         self._project = project
         pa = project["path"]
 
-        # Back button
+        # Breadcrumb bar: ◀ Git  ›  project-name  ›  path
+        breadcrumb = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        breadcrumb.set_margin_bottom(4)
+
         back_btn = Gtk.Button.new_from_icon_name("go-previous-symbolic")
         back_btn.add_css_class("flat")
         back_btn.set_tooltip_text("Back to workspace")
         back_btn.connect("clicked", lambda *_: go_back())
+        breadcrumb.append(back_btn)
 
-        title_box = Gtk.Box(spacing=10)
-        title_box.append(back_btn)
-        title_box.append(_label(project["name"], ["hero-title"]))
+        git_link = Gtk.Button(label="Git")
+        git_link.add_css_class("flat")
+        git_link.connect("clicked", lambda *_: go_back())
+        breadcrumb.append(git_link)
+
+        sep1 = _label("›", ["sub"])
+        sep1.set_opacity(0.4)
+        breadcrumb.append(sep1)
+
+        breadcrumb.append(_label(project["name"], ["section-title"]))
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        breadcrumb.append(spacer)
+
         path_lbl = _label(pa, ["sub"])
-        path_lbl.set_hexpand(True)
-        path_lbl.set_valign(Gtk.Align.CENTER)
-        title_box.append(path_lbl)
-        self.append(title_box)
+        path_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        breadcrumb.append(path_lbl)
+        self.append(breadcrumb)
 
         # Status banner
         banner = Gtk.Box(spacing=16)
@@ -455,30 +507,51 @@ class _ProjectDetail(Gtk.Box):
 
             self.append(graph_grp)
 
-        # README
+        # README — rendered markdown if possible, plain text fallback
         if project["has_readme"]:
             readme_grp = Adw.PreferencesGroup(title="README")
-            readme_text = Gtk.TextView()
-            readme_text.set_editable(False)
-            readme_text.set_cursor_visible(False)
-            readme_text.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-            readme_text.set_top_margin(12)
-            readme_text.set_bottom_margin(12)
-            readme_text.set_left_margin(14)
-            readme_text.set_right_margin(14)
-            readme_text.get_buffer().set_text(project["readme"])
-            readme_text.add_css_class("card")
 
-            readme_scroll = Gtk.ScrolledWindow()
-            readme_scroll.set_child(readme_text)
-            readme_scroll.set_min_content_height(200)
-            readme_scroll.set_max_content_height(400)
-            readme_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            if HAS_WEBKIT and HAS_MARKDOWN and project["readme"]:
+                # Render markdown to styled HTML in WebKit
+                html_body = _md.markdown(
+                    project["readme"],
+                    extensions=["tables", "fenced_code", "toc"],
+                )
+                full_html = _MD_HTML_TEMPLATE % html_body
+                webview = WebKit.WebView()
+                webview.set_size_request(-1, 480)
+                webview.set_vexpand(True)
+                webview.set_background_color(Gdk.RGBA(red=0, green=0, blue=0, alpha=0))
+                webview.load_html(full_html, f"file://{pa}/")
+                frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                frame.add_css_class("card")
+                frame.append(webview)
+                readme_row = Adw.PreferencesRow()
+                readme_row.set_child(frame)
+                readme_row.set_activatable(False)
+                readme_grp.add(readme_row)
+            else:
+                # Plain text fallback
+                readme_text = Gtk.TextView()
+                readme_text.set_editable(False)
+                readme_text.set_cursor_visible(False)
+                readme_text.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                readme_text.set_top_margin(12)
+                readme_text.set_bottom_margin(12)
+                readme_text.set_left_margin(14)
+                readme_text.set_right_margin(14)
+                readme_text.get_buffer().set_text(project["readme"])
+                readme_text.add_css_class("card")
+                readme_scroll = Gtk.ScrolledWindow()
+                readme_scroll.set_child(readme_text)
+                readme_scroll.set_min_content_height(200)
+                readme_scroll.set_max_content_height(400)
+                readme_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                readme_row = Adw.PreferencesRow()
+                readme_row.set_child(readme_scroll)
+                readme_row.set_activatable(False)
+                readme_grp.add(readme_row)
 
-            readme_row = Adw.PreferencesRow()
-            readme_row.set_child(readme_scroll)
-            readme_row.set_activatable(False)
-            readme_grp.add(readme_row)
             self.append(readme_grp)
 
     @staticmethod
@@ -640,9 +713,10 @@ class _ProjectCard(Gtk.Button):
 # --------------------------------------------------------------------------- #
 
 class GitPage(Gtk.Box):
-    def __init__(self, toast: Callable[[str], None]) -> None:
+    def __init__(self, toast: Callable[[str], None], set_subtitle: Callable[[str], None] | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self._toast = toast
+        self._set_subtitle = set_subtitle or (lambda _s: None)
         self._timer = 0
         self._busy = False
         self._again = False
@@ -702,8 +776,8 @@ class GitPage(Gtk.Box):
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
         )
-        self._card_flow.set_min_children_per_line(1)
-        self._card_flow.set_max_children_per_line(3)
+        self._card_flow.set_min_children_per_line(2)
+        self._card_flow.set_max_children_per_line(4)
         self._card_flow.set_row_spacing(12)
         self._card_flow.set_column_spacing(12)
         self._grid_view.append(self._card_flow)
@@ -818,9 +892,11 @@ class GitPage(Gtk.Box):
         scroll.set_vexpand(True)
         self._detail_box.append(scroll)
         self._view_stack.set_visible_child_name("detail")
+        self._set_subtitle(f"\u203a {project['name']}")
 
     def _go_back(self) -> None:
         self._view_stack.set_visible_child_name("grid")
+        self._set_subtitle("")
         self.refresh()
 
     # -- config ------------------------------------------------------------- #

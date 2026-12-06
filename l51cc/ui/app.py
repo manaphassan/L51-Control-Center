@@ -129,12 +129,12 @@ def _scale(lo: float, hi: float, step: float = 1, css: str | None = None, width:
     return s
 
 
-def _page(content: Gtk.Widget) -> Gtk.ScrolledWindow:
-    clamp = Adw.Clamp(maximum_size=900, tightening_threshold=700)
-    clamp.set_margin_top(18)
-    clamp.set_margin_bottom(24)
-    clamp.set_margin_start(24)
-    clamp.set_margin_end(24)
+def _page(content: Gtk.Widget, max_width: int = 1400) -> Gtk.ScrolledWindow:
+    clamp = Adw.Clamp(maximum_size=max_width, tightening_threshold=max(500, max_width - 400))
+    clamp.set_margin_top(14)
+    clamp.set_margin_bottom(20)
+    clamp.set_margin_start(20)
+    clamp.set_margin_end(20)
     clamp.set_child(content)
     sw = Gtk.ScrolledWindow()
     sw.set_child(clamp)
@@ -179,7 +179,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(_page(self._build_hotkeys()), "hotkeys")
         self.stack.add_named(_page(HuionPage(self.toast)), "huion")
         self.stack.add_named(_page(AiPage(self.toast)), "ai")
-        self.stack.add_named(_page(GitPage(self.toast)), "git")
+        self.git_page = GitPage(self.toast, self._set_subtitle)
+        self.stack.add_named(_page(self.git_page, max_width=1800), "git")
         self.stack.add_named(_page(HealthPage(self.toast)), "health")
 
         self._build_shell()
@@ -301,6 +302,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.set_visible_child_name(name)
         self.content_page.set_title(title)
         self.content_title.set_title(title)
+        self.content_title.set_subtitle("")  # clear breadcrumb on page switch
         self.split.set_show_content(True)
         self._update_thumb_clock()
 
@@ -311,6 +313,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     def toast(self, text: str) -> None:
         self.toasts.add_toast(Adw.Toast.new(text))
+
+    def _set_subtitle(self, subtitle: str) -> None:
+        """Called by child pages to show breadcrumb context in the header."""
+        self.content_title.set_subtitle(subtitle)
 
     def _show_about(self, *_a) -> None:
         about = Adw.AboutDialog(
