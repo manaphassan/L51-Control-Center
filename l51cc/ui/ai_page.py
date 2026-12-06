@@ -240,27 +240,7 @@ def _inject_env(ai_cfg: dict) -> None:
                 "OPENAI_BASE_URL",
                 f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1")
 
-def _check_git_project(project_path: str) -> dict:
-    """Check git health of a single project."""
-    result: dict = {"name": Path(project_path).name, "path": project_path}
-    if not (Path(project_path) / ".git").is_dir():
-        result["status"] = "no-repo"
-        return result
-    try:
-        r = subprocess.run(["git", "branch", "--show-current"],
-                           cwd=project_path, capture_output=True, text=True, timeout=5)
-        result["branch"] = r.stdout.strip() or "detached"
-        r = subprocess.run(["git", "status", "--short"],
-                           cwd=project_path, capture_output=True, text=True, timeout=5)
-        result["uncommitted"] = len([l for l in r.stdout.strip().splitlines() if l.strip()])
-        r = subprocess.run(["git", "log", "--oneline", "-1"],
-                           cwd=project_path, capture_output=True, text=True, timeout=5)
-        result["last_commit"] = r.stdout.strip()
-        result["has_graph"] = (Path(project_path) / "graphify-out" / "graph.json").is_file()
-        result["status"] = "clean" if result["uncommitted"] == 0 else "dirty"
-    except Exception:
-        result["status"] = "error"
-    return result
+
 
 
 class AiPage(Gtk.Box):
@@ -272,10 +252,9 @@ class AiPage(Gtk.Box):
         self._entries: dict[str, Adw.PasswordEntryRow | Adw.EntryRow] = {}
         self._test_btns: dict[str, Gtk.Button] = {}
         self._chips: dict[str, Gtk.Button] = {}
-        self._git_rows: list[Gtk.Widget] = []
         self._ai = control.load_config().get("ai", {})
         for b in (self._build_status_bar, self._build_guide, self._build_keys,
-                  self._build_backend, self._build_theme, self._build_git_health,
+                  self._build_backend, self._build_theme,
                   self._build_tool_status, self._build_save):
             w = b()
             if w is not None:
@@ -291,18 +270,28 @@ class AiPage(Gtk.Box):
             self._ai.get("color_scheme", "system"), 0))
 
     def _build_status_bar(self) -> Gtk.Widget:
-        bar = Gtk.Box(spacing=6, margin_top=4, margin_bottom=4)
+        bar = Gtk.Box(spacing=12, homogeneous=True)
         bar.add_css_class("fade-in")
-        for key, lbl, tip in [("bedrock", "○ Bedrock", "AWS Bedrock status"),
-                               ("graphify", "○ Graphify", "Graphify indexer"),
-                               ("omni", "○ OmniRoute", "OmniRoute gateway"),
+        accents = {"bedrock": "metro-fan", "graphify": "metro-load", "omni": "metro-kbd", "skills": "metro-session"}
+        for key, lbl, tip in [("bedrock", "Bedrock", "AWS Bedrock status"),
+                               ("graphify", "Graphify", "Graphify indexer"),
+                               ("omni", "OmniRoute", "OmniRoute gateway"),
                                ("skills", "0 skills", "Agent skills")]:
-            chip = Gtk.Button(label=lbl)
-            chip.add_css_class("flat")
-            chip.add_css_class("provider-badge")
-            chip.set_tooltip_text(tip)
-            self._chips[key] = chip
-            bar.append(chip)
+            card = Gtk.Button()
+            card.add_css_class("card")
+            card.add_css_class("stat-card")
+            card.add_css_class("flat")
+            card.add_css_class(accents.get(key, ""))
+            card.set_tooltip_text(tip)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=Gtk.Align.START)
+            title_lbl = _label(key.upper(), ["card-title"])
+            inner.append(title_lbl)
+            status_lbl = _label("○ " + lbl, ["section-title"])
+            inner.append(status_lbl)
+            card.set_child(inner)
+            card._status_lbl = status_lbl
+            self._chips[key] = card
+            bar.append(card)
         return bar
 
     def _build_guide(self) -> Gtk.Widget | None:
@@ -471,14 +460,6 @@ class AiPage(Gtk.Box):
         self._theme_row.connect("notify::selected", self._on_scheme_changed)
         g.add(self._theme_row)
         return g
-
-    def _build_git_health(self) -> Gtk.Widget:
-        self._git_group = Adw.PreferencesGroup(title="Project Health")
-        ph = Adw.ActionRow(title="Scanning ~/Projects/…")
-        ph.add_prefix(Gtk.Spinner(spinning=True))
-        self._git_group.add(ph)
-        self._git_rows = [ph]
-        return self._git_group
 
     def _build_tool_status(self) -> Gtk.Widget:
         g = Adw.PreferencesGroup(title="Tool Status")
@@ -669,7 +650,6 @@ class AiPage(Gtk.Box):
 
     def _on_map(self, *_a) -> None:
         self._refresh_status()
-        self._refresh_git()
         self._timer = GLib.timeout_add_seconds(10, self._tick)
 
     def _on_unmap(self, *_a) -> None:
@@ -736,47 +716,6 @@ class AiPage(Gtk.Box):
         }
         for k, txt in labels.items():
             c = self._chips.get(k)
-            if c: c.set_label(txt)
-        return False
-
-    def _refresh_git(self) -> None:
-        def _scan():
-            pd = Path.home() / "Projects"
-            if not pd.is_dir():
-                GLib.idle_add(self._apply_git, [])
-                return
-            out = [_check_git_project(str(d))
-                   for d in sorted(pd.iterdir()) if d.is_dir() and not d.name.startswith(".")]
-            GLib.idle_add(self._apply_git, out)
-        threading.Thread(target=_scan, daemon=True).start()
-
-    def _apply_git(self, projects: list[dict]) -> bool:
-        for r in self._git_rows:
-            self._git_group.remove(r)
-        self._git_rows.clear()
-        if not projects:
-            r = Adw.ActionRow(title="No projects found", subtitle="~/Projects/ is empty")
-            self._git_group.add(r)
-            self._git_rows.append(r)
-            return False
-        for p in projects:
-            nm, st = p["name"], p.get("status", "error")
-            if st == "no-repo":
-                row = Adw.ActionRow(title=nm, subtitle="No git repository")
-                badge = _label("no repo", ["git-status-error"])
-            elif st == "error":
-                row = Adw.ActionRow(title=nm, subtitle="Error checking status")
-                badge = _label("error", ["git-status-error"])
-            else:
-                br, uc = p.get("branch", "?"), p.get("uncommitted", 0)
-                parts = [br, f"{uc} uncommitted" if uc else "clean"]
-                if p.get("has_graph"): parts.append("📊 graph")
-                row = Adw.ActionRow(title=nm, subtitle=" · ".join(parts))
-                badge = _label(f"△ {uc}", ["git-status-warn"]) if uc \
-                    else _label("✓", ["git-status-ok"])
-            row.set_tooltip_text(p.get("path", ""))
-            row.add_suffix(badge)
-            row.add_css_class("fade-in")
-            self._git_group.add(row)
-            self._git_rows.append(row)
+            if c and hasattr(c, '_status_lbl'):
+                c._status_lbl.set_label(txt)
         return False
