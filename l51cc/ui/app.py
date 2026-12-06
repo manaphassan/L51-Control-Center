@@ -31,6 +31,7 @@ from ..power import (  # noqa: E402
     cpu_freq_mhz,
 )
 from .curve_editor import CurveEditor  # noqa: E402
+from .ai_page import AiPage  # noqa: E402
 from .health_page import HealthPage  # noqa: E402
 from .huion_page import HuionPage  # noqa: E402
 from .onboarding import present_onboarding  # noqa: E402
@@ -58,6 +59,7 @@ PAGES = [
     ("power", "Power", "l51-bolt-symbolic"),
     ("hotkeys", "Hotkeys", "l51-keys-symbolic"),
     ("huion", "Huion", "l51-pad-symbolic"),
+    ("ai", "AI", "applications-science-symbolic"),
     ("health", "Health", "l51-health-symbolic"),
 ]
 
@@ -174,6 +176,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(_page(self._build_power()), "power")
         self.stack.add_named(_page(self._build_hotkeys()), "hotkeys")
         self.stack.add_named(_page(HuionPage(self.toast)), "huion")
+        self.stack.add_named(_page(AiPage(self.toast)), "ai")
         self.stack.add_named(_page(HealthPage(self.toast)), "health")
 
         self._build_shell()
@@ -1341,6 +1344,11 @@ class L51App(Adw.Application):
         cfg = control.load_config()
         apply_brand(not cfg.get("ui_system_accent", False))
         apply_motion_preference(bool(cfg.get("ui_reduce_motion", False)))
+        # Apply saved color scheme (system / force-light / force-dark)
+        ai = cfg.get("ai", {})
+        scheme_name = ai.get("color_scheme", "system")
+        scheme_map = {"system": Adw.ColorScheme.DEFAULT, "light": Adw.ColorScheme.FORCE_LIGHT, "dark": Adw.ColorScheme.FORCE_DARK}
+        Adw.StyleManager.get_default().set_color_scheme(scheme_map.get(scheme_name, Adw.ColorScheme.DEFAULT))
         self.set_accels_for_action("window.close", ["<Primary>w", "<Primary>q"])
         for i, (name, _t, _i) in enumerate(PAGES, start=1):
             self.set_accels_for_action(f"app.show-page('{name}')", [f"<Alt>{i}"])

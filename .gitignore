@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 vendor-tuxedo-drivers/
+
+# Graphify generated graph (rebuilt locally via git hooks)
+graphify-out/
