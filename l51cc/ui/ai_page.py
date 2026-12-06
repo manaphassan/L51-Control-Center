@@ -8,7 +8,7 @@ from typing import Callable
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
 from .helpers import _label  # noqa: E402
 from .. import control  # noqa: E402
@@ -268,7 +268,14 @@ class AiPage(Gtk.Box):
             self._ai.get("color_scheme", "system"), 0))
 
     def _build_status_bar(self) -> Gtk.Widget:
-        bar = Gtk.Box(spacing=12, homogeneous=True)
+        bar = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            min_children_per_line=2,
+            max_children_per_line=4,
+            row_spacing=8,
+            column_spacing=10,
+        )
         bar.add_css_class("fade-in")
         accents = {"bedrock": "metro-fan", "graphify": "metro-load", "omni": "metro-kbd", "skills": "metro-session"}
         for key, lbl, tip in [("bedrock", "Bedrock", "AWS Bedrock status"),
@@ -284,7 +291,9 @@ class AiPage(Gtk.Box):
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=Gtk.Align.START)
             title_lbl = _label(key.upper(), ["card-title"])
             inner.append(title_lbl)
-            status_lbl = _label("○ " + lbl, ["section-title"])
+            status_lbl = _label("\u25cb " + lbl, ["section-title"])
+            status_lbl.set_wrap(True)
+            status_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
             inner.append(status_lbl)
             card.set_child(inner)
             card._status_lbl = status_lbl

@@ -341,8 +341,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _build_dashboard(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
 
-        # --- status line + quick actions
+        # --- status line + quick actions (wraps on narrow windows)
         top = Gtk.Box(spacing=12)
+        top.set_valign(Gtk.Align.CENTER)
         self.d_status_chip = _label("Running free", "status-chip")
         self.d_status_chip.set_valign(Gtk.Align.CENTER)
         top.append(self.d_status_chip)
@@ -380,7 +381,14 @@ class MainWindow(Adw.ApplicationWindow):
         root.append(self.d_scene_flow)
         self._fill_scene_tiles()
 
-        grid = Gtk.Grid(column_spacing=14, row_spacing=14, column_homogeneous=True)
+        grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            min_children_per_line=2,
+            max_children_per_line=3,
+            row_spacing=14,
+            column_spacing=14,
+        )
         root.append(grid)
 
         # CPU temperature
@@ -392,7 +400,7 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(self.d_temp_sub)
         self.d_temp_spark = Sparkline(lo=30, hi=100)
         body.append(self.d_temp_spark)
-        grid.attach(card, 0, 0, 1, 1)
+        grid.append(card)
 
         # Fans
         card, body = _card("Fans", "l51-fan-symbolic")
@@ -403,7 +411,7 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(self.d_fan_sub)
         self.d_fan_spark = Sparkline(lo=0, hi=100)
         body.append(self.d_fan_spark)
-        grid.attach(card, 1, 0, 1, 1)
+        grid.append(card)
 
         # CPU load
         card, body = _card("CPU load", "l51-wave-symbolic")
@@ -414,7 +422,7 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(self.d_load_sub)
         self.d_load_spark = Sparkline(lo=0, hi=100)
         body.append(self.d_load_spark)
-        grid.attach(card, 2, 0, 1, 1)
+        grid.append(card)
 
         # Keyboard
         card, body = _card("Keyboard lighting", "l51-keyboard-symbolic")
@@ -434,7 +442,7 @@ class MainWindow(Adw.ApplicationWindow):
         edit.connect("clicked", lambda *_: self.go_to("keyboard"))
         edit.set_halign(Gtk.Align.START)
         body.append(edit)
-        grid.attach(card, 0, 1, 2, 1)
+        grid.append(card)
 
         # Power
         card, body = _card("CPU power", "l51-bolt-symbolic")
@@ -458,24 +466,34 @@ class MainWindow(Adw.ApplicationWindow):
             chips.append(b)
             self.d_profile_btns[key] = b
         body.append(chips)
-        grid.attach(card, 2, 1, 1, 1)
+        grid.append(card)
 
         # Session summary (recorded by the tray)
         card, body = _card("This session", "l51-health-symbolic")
         card.add_css_class("metro-session")
-        stats = Gtk.Grid(column_spacing=24, row_spacing=2, column_homogeneous=True)
+        stats = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            min_children_per_line=2,
+            max_children_per_line=5,
+            row_spacing=6,
+            column_spacing=16,
+        )
         self.d_session: dict[str, Gtk.Label] = {}
-        for i, (key, title) in enumerate((
+        for key, title in (
             ("temp_peak", "Peak temperature"), ("fan_avg", "Average fan"),
             ("throttle_events", "Throttle events"), ("limited_minutes", "Power-limited"), ("minutes", "Recorded"),
-        )):
-            stats.attach(_label("-", ["hero-title", "numeric"]), i, 0, 1, 1)
-            stats.attach(_label(title, "sub"), i, 1, 1, 1)
-            self.d_session[key] = stats.get_child_at(i, 0)
+        ):
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            val = _label("-", ["hero-title", "numeric"])
+            cell.append(val)
+            cell.append(_label(title, "sub"))
+            stats.append(cell)
+            self.d_session[key] = val
         body.append(stats)
         self.d_session_note = _label("", "sub", wrap=True)
         body.append(self.d_session_note)
-        grid.attach(card, 0, 2, 3, 1)
+        grid.append(card)
         return root
 
     # --- scenes on the dashboard
