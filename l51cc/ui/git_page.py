@@ -303,8 +303,14 @@ class _GraphWindow(Adw.Window):
         header = Adw.HeaderBar()
         header.set_title_widget(Adw.WindowTitle(
             title=project_name,
-            subtitle="Knowledge Graph",
+            subtitle="Scroll to zoom \u00b7 drag nodes \u00b7 double-click to fit",
         ))
+
+        # Fit to frame button
+        fit_btn = Gtk.Button.new_from_icon_name("zoom-fit-best-symbolic")
+        fit_btn.add_css_class("flat")
+        fit_btn.set_tooltip_text("Fit graph to window")
+        header.pack_end(fit_btn)
 
         # Open in browser fallback
         graph_html = Path(project_path) / "graphify-out" / "graph.html"
@@ -329,6 +335,11 @@ class _GraphWindow(Adw.Window):
         if webview:
             webview.set_vexpand(True)
             webview.set_hexpand(True)
+            # Fit button triggers JS fitToFrame()
+            fit_btn.connect(
+                "clicked",
+                lambda *_, wv=webview: wv.evaluate_javascript("fitToFrame(); requestDraw();", -1),
+            )
             toolbar.set_content(webview)
 
         self.set_content(toolbar)
