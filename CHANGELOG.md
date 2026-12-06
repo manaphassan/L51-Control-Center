@@ -3,6 +3,42 @@
 All notable changes to L51 Control Center. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.4.0
+
+### Added
+- **Metro design language**: flat, typography-driven UI with sharp 2–3 px corners, accent left-borders on
+  cards, no gratuitous shadows or gradients. Sidebar organised into HARDWARE / INPUT / TOOLS section headers
+  with accent selection bars.
+- **Git workspace dashboard**: a configurable root path (`~/Projects` by default) scans for git repos and shows
+  each as a Metro card tile with branch, commit count, uncommitted count, sync status, language badges and
+  last commit time. Click any card to drill into a detail subpage.
+- **Breadcrumb navigation**: project detail view shows `◀ Git › project-name` with clickable back; the
+  window header subtitle reflects the current drill-in path.
+- **Markdown README viewer**: README rendered via `python3-markdown` (tables, fenced_code, TOC) into styled
+  HTML displayed in a WebKit WebView with a dark theme. Falls back to plain text if WebKit or markdown are
+  not installed.
+- **Obsidian-style knowledge graph**: a custom Canvas-based force simulation with center gravity, N-body
+  repulsion, spring link forces, velocity damping and alpha cooling. Drag nodes to reheat; hover for radial
+  glow and neighbor highlighting; scroll to zoom toward cursor; search to fly to a node; community legend
+  with toggle visibility. Embedded inline (460 px) and as a fullscreen window.
+- **Interactive sparklines**: reference gridlines at 25 / 50 / 75 %, flat fill, thicker data line (2.5 px),
+  larger current-value dot (4 px) and a live value label overlaid on the graph.
+- **Per-tile accent colours** on the dashboard: amber (temperature), blue (fans), purple (load), green
+  (keyboard), gold (power), cyan (session).
+- **Desktop-wide layout**: page clamp widened from 900 px to 1400 px (1800 px for the Git page), margins
+  tightened, card grids 2–4 columns.
+
+### Fixed
+- Hotkey service permission denied: added udev `uaccess` rules for the AT Translated Set 2 keyboard, TUXEDO
+  Keyboard and Intel HID events input devices. Users must be in the `input` group (the installer now handles
+  this).
+
+### Changed
+- Gauge arcs thickened to 14 px with lighter-weight (Sans 28) display numbers.
+- Accent colour shifted to a bolder, more saturated violet (`#6c3fff`).
+- Decorative animations (bounce, shake, float) replaced with purposeful fade-in and opacity pulse.
+- Status dots changed from circles to Metro square indicators (2 px radius).
+
 ## 0.3.0
 
 ### Added

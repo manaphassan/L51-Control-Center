@@ -3,7 +3,7 @@
 %global app_id io.github.manaphassan.L51ControlCenter
 
 Name:           l51-control-center
-Version:        0.3.0
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Keyboard lighting, fans and CPU power control for the Level51 NH50_70RH (Clevo)
 License:        MIT AND GPL-2.0-only
@@ -37,6 +37,8 @@ Recommends:     akmods
 Recommends:     huion-switcher
 Recommends:     wireplumber
 Recommends:     libnotify
+Recommends:     python3-markdown
+Recommends:     webkitgtk6.0
 
 %description
 L51 Control Center is a tray app, window and command line for the Level51 NH50_70RH
@@ -156,6 +158,13 @@ fi
 %{_datadir}/icons/hicolor/scalable/apps/l51cc.svg
 
 %changelog
+* Sat Dec 06 2026 manaphassan - 0.4.0-1
+- Metro design language: flat tiles, accent borders, organised sidebar, desktop-wide layout
+- Git workspace dashboard with Metro card grid, breadcrumb nav, markdown README viewer
+- Obsidian-style knowledge graph with force simulation, gravity, glow and community filtering
+- Interactive sparklines with gridlines and value labels
+- Hotkey service: added udev uaccess rules for input devices
+
 * Fri Dec 04 2026 manaphassan - 0.3.0-1
 - Scenes, Boost, game auto-switch, fan curves, health page, key glow, music effects and Fn hotkeys
 - Automatic driver rebuild after kernel updates (l51cc-drivers.service)
