@@ -338,6 +338,11 @@ def launch_window(page: str | None = None) -> None:
     pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ)
     env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    # On Wayland, the window manager won't raise a window unless the launcher
+    # provides a startup-notification token.  We ask the running instance to
+    # raise itself through D-Bus first (Gtk4 `app.activate` → `win.present()`)
+    # and also try dbus-send directly so the compositor sees the activation.
+    _dbus_activate_window(page)
     cmd = [sys.executable, "-m", "l51cc", "window"] + (["--page", page] if page else [])
     subprocess.Popen(
         cmd,
@@ -347,6 +352,37 @@ def launch_window(page: str | None = None) -> None:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+def _dbus_activate_window(page: str | None = None) -> None:
+    """Ask an already-running window to raise itself via D-Bus.
+
+    Uses org.freedesktop.Application.Activate (which carries the sender's
+    desktop-startup-id) so the Wayland compositor grants focus.
+    """
+    app_id = "io.github.manaphassan.L51ControlCenter"
+    obj_path = "/" + app_id.replace(".", "/")
+    try:
+        if page:
+            subprocess.run([
+                "dbus-send", "--session", "--type=method_call",
+                f"--dest={app_id}", obj_path,
+                "org.gtk.Actions.Activate",
+                "string:show-page",
+                f"array:variant:string:{page}",
+                "dict:string:string:",
+            ], check=False, timeout=2,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run([
+                "dbus-send", "--session", "--type=method_call",
+                f"--dest={app_id}", obj_path,
+                "org.freedesktop.Application.Activate",
+                "dict:string:string:",
+            ], check=False, timeout=2,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass  # dbus-send not available or timed out — the Popen fallback will start one
 
 
 def _notify(summary: str, body: str) -> None:

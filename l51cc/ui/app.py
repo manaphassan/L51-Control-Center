@@ -1403,7 +1403,12 @@ class L51App(Adw.Application):
         if self.pending_page:
             self.win.go_to(self.pending_page)
             self.pending_page = None
+        # present() + raise on Wayland: set urgent first so the compositor
+        # knows this is a user-initiated activation, not a background pop-up.
+        self.win.set_urgency_hint(True) if hasattr(self.win, 'set_urgency_hint') else None
         self.win.present()
+        # Clear urgency after presenting
+        GLib.idle_add(lambda: (setattr(self.win, 'urgency_hint', False) if hasattr(self.win, 'urgency_hint') else None, False)[-1])
 
     def _on_show_page(self, _action, param) -> None:
         self.pending_page = param.get_string()
