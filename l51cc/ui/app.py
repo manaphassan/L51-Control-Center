@@ -160,6 +160,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.temp_hist: deque[float] = deque(maxlen=HISTORY)
         self.fan_hist: deque[float] = deque(maxlen=HISTORY)
         self.load_hist: deque[float] = deque(maxlen=HISTORY)
+        self.ram_hist: deque[float] = deque(maxlen=HISTORY)
 
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
@@ -422,6 +423,35 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(self.d_load_sub)
         self.d_load_spark = Sparkline(lo=0, hi=100)
         body.append(self.d_load_spark)
+        grid.append(card)
+
+        # RAM
+        card, body = _card("Memory", "l51-cpu-symbolic")
+        card.add_css_class("metro-session")
+        row, self.d_ram = _big_value("GB")
+        body.append(row)
+        self.d_ram_sub = _label("", "sub")
+        body.append(self.d_ram_sub)
+        self.d_ram_spark = Sparkline(lo=0, hi=16)
+        body.append(self.d_ram_spark)
+        grid.append(card)
+
+        # GPU memory
+        card, body = _card("GPU memory", "l51-cpu-symbolic")
+        card.add_css_class("metro-load")
+        row, self.d_gpu = _big_value("MB")
+        body.append(row)
+        self.d_gpu_sub = _label("", "sub")
+        body.append(self.d_gpu_sub)
+        grid.append(card)
+
+        # Battery / Power
+        card, body = _card("Power", "l51-bolt-symbolic")
+        card.add_css_class("metro-power")
+        row, self.d_bat = _big_value("")
+        body.append(row)
+        self.d_bat_sub = _label("", "sub")
+        body.append(self.d_bat_sub)
         grid.append(card)
 
         # Keyboard
@@ -1289,6 +1319,38 @@ class MainWindow(Adw.ApplicationWindow):
             bits.append(f"{sample.watts:.0f} W")
         self.d_load_sub.set_text(" · ".join(bits))
         self.d_load_spark.set_data(self.load_hist, ACCENT)
+
+        # RAM
+        if sample.ram_used_gb is not None:
+            self.ram_hist.append(sample.ram_used_gb)
+            self.d_ram.set_text(f"{sample.ram_used_gb:.1f}")
+            self.d_ram_sub.set_text(f"{sample.ram_used_gb:.1f} / {sample.ram_total_gb:.1f} GB")
+            if sample.ram_total_gb:
+                self.d_ram_spark.hi = sample.ram_total_gb
+            self.d_ram_spark.set_data(self.ram_hist, ACCENT)
+
+        # GPU
+        if sample.gpu_mem_used_mb is not None:
+            self.d_gpu.set_text(f"{sample.gpu_mem_used_mb}")
+            self.d_gpu_sub.set_text(f"{sample.gpu_mem_used_mb} / {sample.gpu_mem_total_mb} MB \u00b7 {sample.gpu_name}")
+        else:
+            self.d_gpu.set_text("-")
+            self.d_gpu_sub.set_text("No GPU detected")
+
+        # Battery / Power
+        if sample.battery_percent is not None:
+            self.d_bat.set_text(f"{sample.battery_percent}%")
+            parts = [sample.battery_status]
+            if sample.battery_watts:
+                parts.append(f"{sample.battery_watts:.1f} W")
+            self.d_bat_sub.set_text(" \u00b7 ".join(parts))
+        elif sample.ac_online is not None:
+            self.d_bat.set_text("AC")
+            watts_text = f"{sample.watts:.0f} W" if sample.watts else ""
+            self.d_bat_sub.set_text(f"Mains power{' \u00b7 ' + watts_text if watts_text else ''}")
+        else:
+            self.d_bat.set_text("-")
+            self.d_bat_sub.set_text("")
 
         # status chip: why performance is (or is not) limited
         chip = self.d_status_chip

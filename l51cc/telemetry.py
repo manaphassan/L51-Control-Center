@@ -36,6 +36,18 @@ class Sample:
     status: str = "Running free"
     level: str = "ok"          # ok | warn | bad
     time: float = field(default_factory=time.time)
+    # RAM
+    ram_used_gb: float | None = None
+    ram_total_gb: float | None = None
+    # GPU memory
+    gpu_mem_used_mb: int | None = None
+    gpu_mem_total_mb: int | None = None
+    gpu_name: str = ""
+    # Battery / AC
+    battery_percent: int | None = None
+    battery_status: str = ""        # "Charging", "Discharging", "Full", "Not charging"
+    battery_watts: float | None = None
+    ac_online: bool | None = None
 
 
 def classify(temp: float | None, load: float, watts: float | None, pl1: int | None, throttled: bool) -> tuple[str, str, bool]:
@@ -51,6 +63,84 @@ def classify(temp: float | None, load: float, watts: float | None, pl1: int | No
     if temp is not None and temp >= 90:
         return "Very hot", "bad", False
     return "Running free", "ok", False
+
+
+# --------------------------------------------------------------------------- #
+# Standalone sensor readers (no state needed)
+# --------------------------------------------------------------------------- #
+
+def _read_ram() -> tuple[float, float] | None:
+    """Return (used_gb, total_gb) from /proc/meminfo."""
+    try:
+        info: dict[str, int] = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if ":" in line:
+                    key, val = line.split(":")
+                    info[key.strip()] = int(val.split()[0])
+        total = info["MemTotal"] / 1024 / 1024
+        avail = info["MemAvailable"] / 1024 / 1024
+        return (total - avail, total)
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _read_gpu() -> tuple[int, int, str] | None:
+    """Return (used_mb, total_mb, name). Tries NVIDIA first, then AMD sysfs."""
+    import shutil
+    import subprocess
+
+    if shutil.which("nvidia-smi"):
+        try:
+            r = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used,memory.total,gpu_name",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=3,
+            )
+            if r.returncode == 0:
+                parts = r.stdout.strip().split(", ")
+                if len(parts) >= 3:
+                    return (int(parts[0]), int(parts[1]), parts[2])
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+    # AMD / Intel via sysfs
+    for path in glob.glob("/sys/class/drm/card*/device/mem_info_vram_used"):
+        try:
+            used = int(open(path).read()) // (1024 * 1024)
+            total_path = path.replace("used", "total")
+            total = int(open(total_path).read()) // (1024 * 1024) if os.path.exists(total_path) else 0
+            name_path = path.rsplit("/", 1)[0] + "/product_name"
+            name = open(name_path).read().strip() if os.path.exists(name_path) else "GPU"
+            return (used, total, name)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _read_battery() -> tuple[int, str, float | None] | None:
+    """Return (percent, status, watts) or None if no battery."""
+    for bat in glob.glob("/sys/class/power_supply/BAT*"):
+        try:
+            cap = int(open(f"{bat}/capacity").read())
+            status = open(f"{bat}/status").read().strip()
+            try:
+                watts = int(open(f"{bat}/power_now").read()) / 1_000_000
+            except (OSError, ValueError):
+                watts = None
+            return (cap, status, watts)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _read_ac() -> bool | None:
+    """Return True if AC adapter is online."""
+    for ac in glob.glob("/sys/class/power_supply/AC*") + glob.glob("/sys/class/power_supply/ACAD"):
+        try:
+            return open(f"{ac}/online").read().strip() == "1"
+        except OSError:
+            continue
+    return None
 
 
 class Sampler:
@@ -113,6 +203,21 @@ class Sampler:
         self._throttle_count = count
         s.thermal_throttled = now - self._last_throttle < THROTTLE_HOLD_S and self._last_throttle > 0
         s.status, s.level, s.power_limited = classify(s.temp, s.load, s.watts, s.pl1, s.thermal_throttled)
+
+        # RAM
+        ram = _read_ram()
+        if ram:
+            s.ram_used_gb, s.ram_total_gb = ram
+        # GPU
+        gpu = _read_gpu()
+        if gpu:
+            s.gpu_mem_used_mb, s.gpu_mem_total_mb, s.gpu_name = gpu
+        # Battery / AC
+        bat = _read_battery()
+        if bat:
+            s.battery_percent, s.battery_status, s.battery_watts = bat
+        s.ac_online = _read_ac()
+
         return s
 
 
