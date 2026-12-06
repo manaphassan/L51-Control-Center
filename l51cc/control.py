@@ -294,14 +294,34 @@ def _ensure_guard() -> None:
     _ensure_process(_GUARD_PID, "guard")
 
 
+def _needs_group(group: str) -> bool:
+    """True if the user is a member of *group* but the running process hasn't picked it up yet."""
+    import grp
+    try:
+        info = grp.getgrnam(group)
+    except KeyError:
+        return False
+    if info.gr_gid in os.getgroups():
+        return False  # already active
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_name in info.gr_mem
+
+
 def _ensure_process(pidfile: str, subcommand: str) -> None:
     if _pid_running(pidfile):
         return
     pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ)
     env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    cmd = [sys.executable, "-m", "l51cc", subcommand]
+    # The hotkey service needs the 'input' group to open /dev/input/*.
+    # If the user was added to the group after login, `sg` picks it up
+    # without requiring a re-login.
+    if subcommand == "keys" and _needs_group("input"):
+        import shlex
+        cmd = ["sg", "input", "-c", shlex.join(cmd)]
     subprocess.Popen(
-        [sys.executable, "-m", "l51cc", subcommand],
+        cmd,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
