@@ -75,6 +75,13 @@ class TrayApp:
 
         self._refresh()
         GLib.timeout_add(REFRESH_MS, self._refresh)
+
+        # Periodic git workspace scanning
+        self._git_state: dict[str, str] = {}       # path → "clean"/"dirty"/"behind"
+        self._git_notify_cooldown: dict[str, float] = {}  # path → last notify time
+        self._git_first_scan = True
+        GLib.timeout_add_seconds(300, self._git_scan_tick)   # every 5 minutes
+        GLib.timeout_add_seconds(30, lambda: (self._git_scan_tick(), False)[-1])  # first scan after 30s
         if not (self.kbd.available and self.fans_ok):
             # Drivers still missing, e.g. right after a kernel update while l51cc-drivers.service
             # is rebuilding them: restart ourselves as soon as they appear.
@@ -243,6 +250,76 @@ class TrayApp:
         except HardwareError:
             pass
         Gtk.main_quit()
+
+    # ----------------------------------------------------------- git scan
+    def _git_scan_tick(self) -> bool:
+        import threading
+
+        def scan():
+            from l51cc.ui.git_page import _check_project, _discover_projects
+
+            projects = [_check_project(p) for p in _discover_projects()]
+            GLib.idle_add(self._handle_git_results, projects)
+
+        threading.Thread(target=scan, daemon=True).start()
+        return True  # keep the timer
+
+    def _handle_git_results(self, projects: list[dict]) -> bool:
+        import time
+
+        now = time.monotonic()
+
+        # First scan: populate state silently (no notification flood on startup)
+        if self._git_first_scan:
+            self._git_state = {
+                p["path"]: (
+                    "dirty" if p["status"] == "dirty"
+                    else "behind" if p.get("behind", 0) > 0
+                    else "clean"
+                )
+                for p in projects
+            }
+            self._git_first_scan = False
+            return False
+
+        for p in projects:
+            path = p["path"]
+            name = p["name"]
+            old = self._git_state.get(path, "clean")
+
+            # Determine current state
+            if p["status"] == "dirty":
+                new = "dirty"
+            elif p.get("behind", 0) > 0:
+                new = "behind"
+            else:
+                new = "clean"
+
+            self._git_state[path] = new
+
+            # Only notify on transitions
+            if old == new:
+                continue
+
+            # Throttle: 30 minutes per repo
+            last = self._git_notify_cooldown.get(path, 0)
+            if now - last < 1800:
+                continue
+
+            if new == "dirty" and old != "dirty":
+                _notify(
+                    f"Git: {name}",
+                    f"{p['uncommitted']} uncommitted file{'s' if p['uncommitted'] != 1 else ''}",
+                )
+                self._git_notify_cooldown[path] = now
+            elif new == "behind" and old != "behind":
+                _notify(
+                    f"Git: {name}",
+                    f"{p['behind']} commit{'s' if p['behind'] != 1 else ''} behind remote",
+                )
+                self._git_notify_cooldown[path] = now
+
+        return False
 
     # --------------------------------------------------------------- refresh
     def _fan_menu_key(self, state: dict):

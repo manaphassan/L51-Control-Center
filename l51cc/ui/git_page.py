@@ -47,6 +47,10 @@ REFRESH_SECONDS = 15
 # multi-MB files every refresh cycle.
 _graph_cache: dict[tuple[str, float], dict] = {}
 
+# Cache commit-activity histograms keyed by (path, head_sha) so unchanged
+# repos skip the git-log scan on every refresh cycle.
+_activity_cache: dict[tuple[str, str], list[int]] = {}
+
 # Dark-themed HTML wrapper for rendered markdown
 _MD_HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -115,6 +119,7 @@ def _check_project(path: str) -> dict:
         "languages": [], "graph_updated": "",
         "readme": "", "has_readme": False,
         "total_commits": 0,
+        "commit_activity": [],
     }
     if not (Path(path) / ".git").is_dir():
         return info
@@ -147,6 +152,28 @@ def _check_project(path: str) -> dict:
         p = _git("rev-list", "--count", "HEAD")
         if p.returncode == 0:
             info["total_commits"] = int(p.stdout.strip())
+
+        # Commit activity (last 30 days, one count per day)
+        head_sha = info.get("last_commit", "")[:7]
+        cache_key = (path, head_sha)
+        if cache_key in _activity_cache:
+            info["commit_activity"] = _activity_cache[cache_key]
+        else:
+            p = _git("log", "--format=%aI", "--since=30 days ago")
+            if p.returncode == 0:
+                from collections import Counter
+                from datetime import date, timedelta
+                day_counts = Counter(
+                    line[:10] for line in p.stdout.strip().splitlines() if line
+                )
+                today = date.today()
+                info["commit_activity"] = [
+                    day_counts.get(
+                        (today - timedelta(days=29 - i)).isoformat(), 0
+                    )
+                    for i in range(30)
+                ]
+            _activity_cache[cache_key] = info["commit_activity"]
 
         # Remote
         p = _git("remote", "-v")

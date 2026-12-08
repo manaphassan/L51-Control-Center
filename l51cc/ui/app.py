@@ -158,6 +158,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._touched = 0.0
         self._led_pending: dict = {}
         self._led_flush = 0
+        self._git_activity_counter = 0
+        self._git_activity: list[int] = []
         self._fan_flush = 0
         self._power_flush = 0
         self.temp_hist: deque[float] = deque(maxlen=HISTORY)
@@ -190,6 +192,7 @@ class MainWindow(Adw.ApplicationWindow):
         GLib.timeout_add(1000, self._tick)
         GLib.timeout_add(50, self._tick_preview)
         GLib.idle_add(self._maybe_onboard)
+        GLib.timeout_add_seconds(3, lambda: (self._refresh_git_activity(), False)[-1])
 
     def _maybe_onboard(self) -> bool:
         if not control.load_config().get("onboarded"):
@@ -562,6 +565,17 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(stats)
         self.d_session_note = _label("", "sub", wrap=True)
         body.append(self.d_session_note)
+
+        # Git activity sparkline (commits per day, last 30 days)
+        self.d_git_activity_lbl = _label("", "sub")
+        self.d_git_activity_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.d_git_activity_lbl.set_margin_top(8)
+        body.append(self.d_git_activity_lbl)
+        self.d_git_spark = Sparkline(lo=0, hi=10, thresholds=[
+            (3, Sparkline.CLR_GOOD, "active"),
+        ])
+        body.append(self.d_git_spark)
+
         grid.append(card)
         return root
 
@@ -622,6 +636,36 @@ class MainWindow(Adw.ApplicationWindow):
             if state and not hotkeys.service_running():
                 hotkeys.ensure_service()
             self.toast("Game mode on: Windows key disabled" if state else "Game mode off")
+        return False
+
+    def _refresh_git_activity(self) -> None:
+        """Scan all tracked git projects for commit activity (runs in a thread)."""
+        import threading
+
+        def scan():
+            from .git_page import _discover_projects, _check_project
+            projects = [_check_project(p) for p in _discover_projects()]
+            combined = [0] * 30
+            for p in projects:
+                for i, c in enumerate(p.get("commit_activity", [])):
+                    if i < 30:
+                        combined[i] += c
+            GLib.idle_add(self._apply_git_activity, combined)
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _apply_git_activity(self, activity: list[int]) -> bool:
+        """Update dashboard git widgets from the main thread."""
+        self._git_activity = activity
+        total = sum(activity)
+        if hasattr(self, "d_git_spark"):
+            self.d_git_spark.hi = max(max(activity) + 1, 5) if activity else 10
+            self.d_git_spark.set_data(activity, ACCENT)
+        if hasattr(self, "d_git_activity_lbl"):
+            self.d_git_activity_lbl.set_text(
+                f"{total} commits across all projects (last 30 days)"
+                if total else "No recent commits"
+            )
         return False
 
     def _led_source(self) -> tuple[tuple[int, int, int], float]:
@@ -1468,6 +1512,12 @@ class MainWindow(Adw.ApplicationWindow):
                 if sess["throttle_events"] else "")
         else:
             self.d_session_note.set_text("Start the tray (l51cc tray) to record session statistics.")
+
+        # Git activity (refresh every 60 seconds)
+        self._git_activity_counter += 1
+        if self._git_activity_counter >= 60:
+            self._git_activity_counter = 0
+            self._refresh_git_activity()
 
         self.sync_from_state()
         return True

@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
 from .. import health  # noqa: E402
 from .health_page import status_dot  # noqa: E402
+from .helpers import _label  # noqa: E402
 
 MAX_PROBLEMS = 3
 
@@ -62,11 +63,8 @@ def _keycaps(text: str) -> Gtk.Box:
     box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
     for i, key in enumerate(part.strip() for part in text.split(" + ")):
         if i:
-            plus = Gtk.Label(label="+")
-            plus.add_css_class("dim-label")
-            box.append(plus)
-        cap = Gtk.Label(label=key)
-        cap.add_css_class("keycap")
+            box.append(_label("+", css="dim-label", xalign=0.5))
+        cap = _label(key, css="keycap", xalign=0.5)
         box.append(cap)
     return box
 
@@ -132,23 +130,23 @@ def _scenes_page() -> Adw.StatusPage:
         tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         tile.add_css_class("card")
         tile.add_css_class("stat-card")
+        tile.add_css_class("metro-kbd")
         head = Gtk.Box(spacing=8)
         img = Gtk.Image.new_from_icon_name(icon)
         img.set_opacity(0.7)
         head.append(img)
-        title = Gtk.Label(label=name, xalign=0.0)
-        title.add_css_class("profile-title")
-        head.append(title)
+        head.append(_label(name, css="profile-title"))
         tile.append(head)
-        d = Gtk.Label(label=desc, xalign=0.0, wrap=True, vexpand=True, valign=Gtk.Align.START)
-        d.add_css_class("sub")
+        d = _label(desc, css="sub", wrap=True)
+        d.set_vexpand(True)
+        d.set_valign(Gtk.Align.START)
         tile.append(d)
         grid.attach(tile, i % 2, i // 2, 1, 1)
 
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
     box.append(grid)
-    hint = Gtk.Label(label="Switch from the Dashboard, the tray, or Fn+1 to Fn+4", wrap=True, justify=Gtk.Justification.CENTER)
-    hint.add_css_class("sub")
+    hint = _label("Switch from the Dashboard, the tray, or Fn+1 to Fn+4", css="sub", wrap=True, xalign=0.5)
+    hint.set_justify(Gtk.Justification.CENTER)
     box.append(hint)
     return _status_page(
         "applications-system-symbolic",

@@ -129,6 +129,7 @@ function commColor(id) { return PALETTE[id % PALETTE.length]; }
 const SIM = {
   gravity: 0.08, repulsion: 800, linkForce: 0.004, linkDist: 80,
   damping: 0.88, alpha: 1.0, alphaDecay: 0.0015, alphaMin: 0.001,
+  theta: 0.7,
 };
 
 function initPhysics() {
@@ -172,6 +173,106 @@ function fitToFrame() {
   zoomBadge.textContent = Math.round(cam.zoom * 100) + '%';
 }
 
+// --- Barnes-Hut Quadtree for O(n log n) repulsion ---
+class Quadtree {
+  constructor(nodes) {
+    // Compute bounds from node positions with padding
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const pad = 1;
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    // Make the bounds square
+    const size = Math.max(maxX - minX, maxY - minY);
+    this.root = { x: minX, y: minY, size, cx: 0, cy: 0, mass: 0, node: null, children: null };
+    for (const n of nodes) this.insert(this.root, n);
+  }
+
+  insert(cell, node) {
+    if (cell.mass === 0) {
+      // Empty leaf — place node here
+      cell.node = node;
+      cell.cx = node.x;
+      cell.cy = node.y;
+      cell.mass = 1;
+      return;
+    }
+    if (cell.children === null) {
+      // Leaf with one node — subdivide
+      cell.children = this._makeChildren(cell);
+      // Re-insert the existing node (add jitter if coincident)
+      const existing = cell.node;
+      cell.node = null;
+      this._insertIntoChild(cell, existing);
+    }
+    // Insert the new node into the appropriate child
+    this._insertIntoChild(cell, node);
+    // Update center of mass
+    const totalMass = cell.mass + 1;
+    cell.cx = (cell.cx * cell.mass + node.x) / totalMass;
+    cell.cy = (cell.cy * cell.mass + node.y) / totalMass;
+    cell.mass = totalMass;
+  }
+
+  _makeChildren(cell) {
+    const half = cell.size / 2;
+    const x = cell.x, y = cell.y;
+    return [
+      { x: x,        y: y,        size: half, cx: 0, cy: 0, mass: 0, node: null, children: null }, // NW
+      { x: x + half, y: y,        size: half, cx: 0, cy: 0, mass: 0, node: null, children: null }, // NE
+      { x: x,        y: y + half, size: half, cx: 0, cy: 0, mass: 0, node: null, children: null }, // SW
+      { x: x + half, y: y + half, size: half, cx: 0, cy: 0, mass: 0, node: null, children: null }, // SE
+    ];
+  }
+
+  _insertIntoChild(cell, node) {
+    const half = cell.size / 2;
+    const midX = cell.x + half, midY = cell.y + half;
+    const idx = (node.x < midX ? 0 : 1) + (node.y < midY ? 0 : 2);
+    this.insert(cell.children[idx], node);
+  }
+
+  applyForce(node, sim) {
+    this._walk(this.root, node, sim);
+  }
+
+  _walk(cell, node, sim) {
+    if (cell.mass === 0) return;
+    // Leaf with a single node
+    if (cell.children === null && cell.node !== null) {
+      if (cell.node === node) return;
+      let dx = cell.node.x - node.x, dy = cell.node.y - node.y;
+      // Jitter to avoid division by zero when coincident
+      if (dx === 0 && dy === 0) { dx = (Math.random() - 0.5) * 0.2; dy = (Math.random() - 0.5) * 0.2; }
+      let d2 = dx * dx + dy * dy; if (d2 < 1) d2 = 1;
+      const f = sim.repulsion * sim.alpha / d2;
+      const sq = Math.sqrt(d2);
+      node.vx -= (dx * f) / sq;
+      node.vy -= (dy * f) / sq;
+      return;
+    }
+    // Internal node — check Barnes-Hut criterion: size / distance < theta
+    let dx = cell.cx - node.x, dy = cell.cy - node.y;
+    let d2 = dx * dx + dy * dy; if (d2 < 1) d2 = 1;
+    if (cell.size * cell.size / d2 < sim.theta * sim.theta) {
+      // Treat entire cell as a single point mass
+      const f = sim.repulsion * sim.alpha * cell.mass / d2;
+      const sq = Math.sqrt(d2);
+      node.vx -= (dx * f) / sq;
+      node.vy -= (dy * f) / sq;
+      return;
+    }
+    // Recurse into children
+    if (cell.children) {
+      for (const child of cell.children) this._walk(child, node, sim);
+    }
+  }
+}
+
 function tickPhysics() {
   if (SIM.alpha < SIM.alphaMin) {
     if (_fitScheduled) { _fitScheduled = false; fitToFrame(); }
@@ -179,17 +280,10 @@ function tickPhysics() {
   }
   const N = nodes.length;
   for (const n of nodes) { n.vx -= n.x * SIM.gravity * SIM.alpha; n.vy -= n.y * SIM.gravity * SIM.alpha; }
-  for (let i = 0; i < N; i++) {
-    const ni = nodes[i];
-    for (let j = i + 1; j < N; j++) {
-      const nj = nodes[j];
-      let dx = nj.x - ni.x, dy = nj.y - ni.y;
-      let d2 = dx * dx + dy * dy; if (d2 < 1) d2 = 1;
-      const f = SIM.repulsion * SIM.alpha / d2;
-      const sq = Math.sqrt(d2);
-      const fx = dx * f / sq, fy = dy * f / sq;
-      ni.vx -= fx; ni.vy -= fy; nj.vx += fx; nj.vy += fy;
-    }
+  // Barnes-Hut repulsion (O(n log n))
+  const tree = new Quadtree(nodes);
+  for (const n of nodes) {
+    tree.applyForce(n, SIM);
   }
   for (const l of links) {
     const s = l._source, t = l._target; if (!s || !t) continue;
