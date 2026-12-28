@@ -1,0 +1,28 @@
+# Maintainer: manaphassan <manaphassan@users.noreply.github.com>
+pkgname=l51-control-center
+pkgver=0.5.0
+pkgrel=1
+pkgdesc='Level51 laptop controls, GPU selection and system monitor'
+arch=('x86_64')
+url='https://github.com/manaphassan/L51-Control-Center'
+license=('MIT')
+depends=('python>=3.10' 'python-gobject' 'python-cairo' 'gtk3' 'gtk4>=1:4.18' 'libadwaita>=1:1.7' 'libayatana-appindicator')
+makedepends=('desktop-file-utils')
+optdepends=('git: Git workspace' 'switcheroo-control: GPU selection' 'libnotify: notifications'
+            'libpulse: audio-reactive lighting' 'udisks2: SMART readings' 'python-markdown: README rendering'
+            'webkitgtk-6.0: embedded documents and graphs' 'mangohud: performance overlay')
+backup=('etc/xdg/autostart/l51cc-tray.desktop')
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz" "$pkgver.patch" 'stage.sh')
+sha256sums=('eefd72595ce432d7c38c233f86f12c55e0a399035dcd7bd881f2d761a49ea855'
+            'e8ff825a16f76484dc5955ef8b766881fab4aac781cbde219d560f8fd3c17385'
+            '786fcb9bc8882c2d2ae0309b4649edbdd5ac1fab199b8528861ea29b311191f0')
+
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+    patch --batch --fuzz=0 -p1 < "$srcdir/$pkgver.patch"
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    sh "$srcdir/stage.sh" "$pkgdir"
+}

@@ -7,3 +7,8 @@ graphify-out/
 
 # Local release artifacts
 /dist/
+/packaging/portable/src/
+/packaging/portable/pkg/
+/packaging/portable/*.pkg.tar.zst
+/packaging/portable/*.deb
+/packaging/portable/*.tar.gz

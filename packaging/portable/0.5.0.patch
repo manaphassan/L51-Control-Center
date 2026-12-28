@@ -1,0 +1,109 @@
+diff --git a/l51cc/cli.py b/l51cc/cli.py
+index fc41431..d62d69d 100644
+--- a/l51cc/cli.py
++++ b/l51cc/cli.py
+@@ -26,5 +26,5 @@ def _status(_args) -> int:
+         print(f"  devices    : {', '.join(led.path.rsplit('/', 1)[-1] for led in kbd.leds)}")
+     else:
+-        print("  not available (tuxedo drivers not loaded? run install-drivers.sh)")
++        print("  not available (check TUXEDO drivers and device permissions)")
+
+     print("Fans")
+@@ -148,5 +148,5 @@ def _power(args) -> int:
+     print(f"energy  : {EPP_LABELS.get(st.epp, st.epp)}")
+     if not power.writable():
+-        print("note    : read-only. Run install-drivers.sh once to allow changes without root.")
++        print("note    : read-only. Check CPU power permissions with your system administrator.")
+     return 0
+
+diff --git a/l51cc/health.py b/l51cc/health.py
+index 8af7135..d007e1e 100644
+--- a/l51cc/health.py
++++ b/l51cc/health.py
+@@ -315,5 +315,5 @@ def _check_secure_boot(sb: bool | None) -> Check:
+         return Check("secureboot", title, INFO, "State could not be determined.")
+     if sb:
+-        return Check("secureboot", title, INFO, "On. The installer signs the drivers for it.")
++        return Check("secureboot", title, INFO, "On. Use signed kernel modules supplied by your distribution.")
+     return Check("secureboot", title, INFO, "Off. Drivers load without signing.")
+
+@@ -340,5 +340,4 @@ def run_checks() -> list[Check]:
+         _safe(_check_uinput, "uinput", "Virtual keyboard access"),
+         _safe(_check_tray, "tray", "Tray icon"),
+-        _safe(_check_rebuild, "rebuild", "Automatic driver rebuild"),
+         _safe(_check_music, "music", "Music capture"),
+         _safe(_check_huion, "huion", "Huion tablet mode"),
+@@ -346,4 +345,7 @@ def run_checks() -> list[Check]:
+         _safe(_check_secure_boot, "secureboot", "Secure Boot", sb),
+     ]
++    for check in checks:
++        if check and check.fix in (FIX_INSTALLER, FIX_HUION):
++            check.fix = None
+     return [c for c in checks if c is not None]
+
+@@ -391,4 +393,6 @@ def _spawn(cmd: list[str], env: dict[str, str]) -> None:
+ def run_fix(fix_id: str) -> str:
+     """Start the repair without blocking; returns a short message for a toast."""
++    if fix_id in (FIX_INSTALLER, FIX_HUION):
++        return "Use your distribution’s hardware setup tools."
+     try:
+         if fix_id == FIX_INSTALLER:
+diff --git a/l51cc/tray.py b/l51cc/tray.py
+index 87e3613..77ea5ca 100644
+--- a/l51cc/tray.py
++++ b/l51cc/tray.py
+@@ -17,6 +17,6 @@ import gi
+
+ gi.require_version("Gtk", "3.0")
+-gi.require_version("AppIndicator3", "0.1")
+-from gi.repository import AppIndicator3, GLib, Gtk  # noqa: E402
++gi.require_version("AyatanaAppIndicator3", "0.1")
++from gi.repository import AyatanaAppIndicator3 as AppIndicator3, GLib, Gtk  # noqa: E402
+
+ from . import control, curves, dial, hotkeys, scenes  # noqa: E402
+@@ -224,5 +224,5 @@ class TrayApp:
+             control.power_apply(self.power, profile=key)
+         except HardwareError as exc:
+-            _notify("CPU power", f"{exc}\nRun install-drivers.sh once to grant permission.")
++            _notify("CPU power", f"{exc}\nCheck CPU power permissions with your system administrator.")
+         self._refresh()
+
+diff --git a/l51cc/ui/app.py b/l51cc/ui/app.py
+index 0e1829d..a01d158 100644
+--- a/l51cc/ui/app.py
++++ b/l51cc/ui/app.py
+@@ -681,5 +681,5 @@ class MainWindow(Adw.ApplicationWindow):
+                 icon_name="l51-keyboard-symbolic",
+                 title="Keyboard backlight not found",
+-                description="Load the drivers with install-drivers.sh, then reopen this window.",
++                description="Check your distribution’s TUXEDO drivers and device permissions, then reopen this window.",
+             )
+             root.append(status)
+@@ -909,5 +909,5 @@ class MainWindow(Adw.ApplicationWindow):
+                     icon_name="l51-fan-symbolic",
+                     title="Fan control not available",
+-                    description="Load the drivers with install-drivers.sh, then reopen this window.",
++                    description="Check your distribution’s TUXEDO drivers and device permissions, then reopen this window.",
+                 )
+             )
+@@ -1057,5 +1057,5 @@ class MainWindow(Adw.ApplicationWindow):
+
+         self.p_banner = Adw.Banner(
+-            title="Power controls need one-time permission setup. Run: bash install-drivers.sh",
++            title="Power controls require write access to Intel power limits.",
+             revealed=not self.power.writable(),
+         )
+diff --git a/l51cc/ui/style.css b/l51cc/ui/style.css
+index 2d78d5a..457687a 100644
+--- a/l51cc/ui/style.css
++++ b/l51cc/ui/style.css
+@@ -7,6 +7,7 @@
+ /* --- Keyframe Animations (purposeful only) ------------------------------- */
+ @keyframes pulse {
+-  0%, 100% { opacity: 1.0; }
+-  50%      { opacity: 0.45; }
++  from { opacity: 1.0; }
++  50%  { opacity: 0.45; }
++  to   { opacity: 1.0; }
+ }
+ @keyframes fade-in {

@@ -55,21 +55,49 @@ If you installed with `install-drivers.sh` before, run `bash install-drivers.sh 
 With Secure Boot on, the akmods signing key must be enrolled once: `sudo kmodgenca -a && sudo mokutil --import
 /etc/pki/akmods/certs/public_key.der`, then reboot and enrol it.
 
-## Publish on COPR (maintainer, one time)
+## Signed Fedora repository
 
-1. Create a project at <https://copr.fedorainfracloud.org/> named `l51-control-center`, with the `fedora-latest` (and
-   `fedora-rawhide`) `x86_64` chroots.
-2. Packages -> New package -> **SCM**:
-   - Clone URL: `https://github.com/manaphassan/L51-Control-Center.git`
-   - Committish: `main`
-   - Build SRPM using: **make_srpm** (the repository ships `.copr/Makefile`)
-   - Spec file / subdirectory: leave empty
-3. Settings -> Integrations: copy the webhook URL into the GitHub repository (Settings -> Webhooks, JSON) to rebuild on every push.
-4. Users install with:
-   ```sh
-   sudo dnf copr enable manaphassan/l51-control-center
-   sudo dnf install l51-control-center
-   ```
+Follow [COPR.md](COPR.md) to create the project and submit the tagged source RPM for COPR signing.
+COPR credentials must stay outside the repository. The standalone GitHub RPMs do not have embedded GPG signatures.
+
+## Arch and Debian 13
+
+The `portable/` recipes build application-only packages from the verified upstream v0.5.0 release archive.
+`0.5.0.patch` selects the Ayatana tray binding, adapts the GTK 4.18 stylesheet, and removes Fedora-specific repair prompts.
+The packages do not ship kernel modules, privileged installers, udev rules or driver rebuild services.
+GPU offload requires switcheroo-control and the relevant GPU drivers. Install updates manually from GitHub.
+
+From the repository root with Podman (or set `CONTAINER_ENGINE=docker`):
+
+```sh
+mkdir -p dist
+gh release download v0.5.0 -p l51-control-center-0.5.0.tar.gz -D dist
+bash packaging/portable/build-in-container.sh debian
+bash packaging/portable/build-in-container.sh arch
+```
+
+The scripts install dependencies, build packages, test native install, launchers, GTK startup and tray imports, and remove the
+packages inside disposable containers. The host receives only the packages in `dist/`. Alternatively in `packaging/portable/`,
+use `makepkg -s` as a non-root Arch user, or `sh build-deb.sh` with Debian's `dpkg`, `patch`, `curl` and `desktop-file-utils`.
+Remove with `sudo pacman -R l51-control-center` or `sudo apt remove l51-control-center`.
+
+Maintainers: manually dispatch `portable.yml` on main for v0.5.0 only. It verifies the existing source and RPM digests,
+builds and tests both packages, then attests and uploads them with `SHA256SUMS` without replacing any release asset.
+For another version update the recipes, patch and pinned digests before dispatching.
+
+## Verify release downloads
+
+Download `SHA256SUMS` and your package to an empty directory. With a current GitHub CLI:
+
+```sh
+gh attestation verify SHA256SUMS --repo manaphassan/L51-Control-Center --signer-workflow manaphassan/L51-Control-Center/.github/workflows/portable.yml --source-ref refs/heads/main
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Require both commands to pass and your filename to show `OK`. The two new downloads can also be checked directly by replacing
+`SHA256SUMS` in the first command with the `.deb` or `.pkg.tar.zst` filename. These GitHub Sigstore attestations cover the
+new builds and checksum manifest, not a native pacman, apt or RPM signing key. The original Fedora downloads are covered by
+the manifest only. Do not disable package manager signature policies.
 
 ## Releasing
 

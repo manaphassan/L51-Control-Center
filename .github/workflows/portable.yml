@@ -1,0 +1,66 @@
+name: Arch and Debian packages for v0.5.0
+
+on: workflow_dispatch
+
+concurrency: portable-v0.5.0
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify published v0.5.0 inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          gh release download v0.5.0 --pattern '*.rpm' --pattern 'l51-control-center-0.5.0.tar.gz' --dir dist
+          cd dist
+          sha256sum -c <<'SUMS'
+          745dc245cf6e6a096e1a370318b26610cdb39ec608414a5d0e214c2ab2e3ced0  l51-control-center-0.5.0-1.fc45.noarch.rpm
+          a64e4d09aa218a95c8f20da8213f5e2b8e3e189c4c7ae9ed4cd06fa2424a71c9  l51-control-center-0.5.0-1.fc45.src.rpm
+          eefd72595ce432d7c38c233f86f12c55e0a399035dcd7bd881f2d761a49ea855  l51-control-center-0.5.0.tar.gz
+          SUMS
+      - name: Build, install, smoke test and remove both packages
+        env:
+          CONTAINER_ENGINE: docker
+        run: |
+          bash packaging/portable/build-in-container.sh debian
+          bash packaging/portable/build-in-container.sh arch
+          cd dist
+          sha256sum l51-control-center*.rpm l51-control-center*.tar.gz l51-control-center*.deb l51-control-center*.pkg.tar.zst > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-packages
+          path: |
+            dist/*.deb
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-packages
+          path: dist
+      - name: Sign build provenance for packages and checksum manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          create-storage-record: false
+      - name: Attach new assets without overwriting existing files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.5.0 dist/* --repo "$GITHUB_REPOSITORY"

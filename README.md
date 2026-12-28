@@ -58,19 +58,29 @@ kernel modules (`clevo_acpi`, `clevo_wmi`, `tuxedo_keyboard`, `tuxedo_io`), whic
 
 ## Install
 
-### Fedora: RPM / COPR (recommended)
+### Fedora 45: RPM
 
-```sh
-sudo dnf copr enable manaphassan/l51-control-center
-sudo dnf install l51-control-center
-```
-
-or download the `.noarch.rpm` from the [latest release](https://github.com/manaphassan/L51-Control-Center/releases/latest)
+COPR publishing is pending. Do not enable an unverified repository. Download the `.noarch.rpm` from the [latest release](https://github.com/manaphassan/L51-Control-Center/releases/latest)
 and `sudo dnf install ./l51-control-center-*.noarch.rpm`. The package installs the app, the permissions and
 `l51cc-drivers.service`, which builds and signs the kernel drivers right after installation and again after every kernel update.
 Log out and in (or run `l51cc tray &`) to get the tray icon. See [packaging/README.md](packaging/README.md).
 
-### From a git checkout
+### Arch Linux and Debian 13 (x86-64)
+
+Download the package matching your distribution from [v0.5.0](https://github.com/manaphassan/L51-Control-Center/releases/tag/v0.5.0).
+[Verify the downloads](packaging/README.md#verify-release-downloads), then run **one** of these commands:
+
+```sh
+sudo pacman -U ./l51-control-center-0.5.0-1-x86_64.pkg.tar.zst  # Arch Linux
+sudo apt install ./l51-control-center_0.5.0-1_amd64.deb         # Debian 13
+```
+
+These are standalone app packages, not AUR or APT repositories. They include the CLI, desktop launcher and tray autostart.
+They do **not** install kernel modules or grant input, power or fan access. Monitoring works independently of the Clevo drivers.
+For hardware controls, configure compatible TUXEDO drivers and device permissions separately, then check `l51cc doctor`.
+Do not use the Fedora driver installer on these distributions. Close existing L51 sessions before upgrading.
+
+### From a git checkout (Fedora)
 
 ```sh
 bash install-drivers.sh   # builds + signs the drivers, installs permissions and the auto-rebuild service (asks for your password)
