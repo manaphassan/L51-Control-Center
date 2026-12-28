@@ -376,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_dial)
 
     p = sub.add_parser("window", help="open the control center window")
-    p.add_argument("--page", choices=["dashboard", "scenes", "keyboard", "fans", "power", "hotkeys", "huion", "health"], help="page to show")
+    p.add_argument("--page", choices=["dashboard", "scenes", "keyboard", "fans", "power", "hotkeys", "huion", "health", "gpu", "monitor", "settings"], help="page to show")
     p.set_defaults(func=_window)
     sub.add_parser("tray", help="run the system tray app").set_defaults(func=_tray)
     sub.add_parser("guard", help=argparse.SUPPRESS).set_defaults(func=lambda _a: control.run_guard())

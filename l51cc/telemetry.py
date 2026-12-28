@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import control
-from .hw import Fans, HardwareError, cpu_package_temp
+from .hw import FanInfo, Fans, HardwareError, cpu_package_temp
 from .power import CpuLoad, Power, cpu_freq_mhz
 
 RAPL_ENERGY = "/sys/class/powercap/intel-rapl:0/energy_uj"
@@ -30,6 +30,7 @@ class Sample:
     watts: float | None = None
     pl1: int | None = None
     fan_duty: int | None = None
+    fan_infos: list[FanInfo] | None = None
     ec_temp: int | None = None
     thermal_throttled: bool = False
     power_limited: bool = False
@@ -39,6 +40,8 @@ class Sample:
     # RAM
     ram_used_gb: float | None = None
     ram_total_gb: float | None = None
+    swap_used_gb: float | None = None
+    swap_total_gb: float | None = None
     # GPU
     gpu_mem_used_mb: int | None = None
     gpu_mem_total_mb: int | None = None
@@ -71,18 +74,22 @@ def classify(temp: float | None, load: float, watts: float | None, pl1: int | No
 # Standalone sensor readers (no state needed)
 # --------------------------------------------------------------------------- #
 
-def _read_ram() -> tuple[float, float] | None:
-    """Return (used_gb, total_gb) from /proc/meminfo."""
+def _read_ram(path='/proc/meminfo') -> tuple[float, float, float | None, float | None] | None:
+    """Return used and total GiB for RAM and swap in one pass."""
     try:
         info: dict[str, int] = {}
-        with open("/proc/meminfo") as f:
+        with open(path) as f:
             for line in f:
                 if ":" in line:
                     key, val = line.split(":")
                     info[key.strip()] = int(val.split()[0])
         total = info["MemTotal"] / 1024 / 1024
         avail = info["MemAvailable"] / 1024 / 1024
-        return (total - avail, total)
+        swap_used = swap_total = None
+        if 'SwapTotal' in info and 'SwapFree' in info:
+            swap_total = info['SwapTotal'] / 2**20
+            swap_used = swap_total - info['SwapFree'] / 2**20
+        return total - avail, total, swap_used, swap_total
     except (OSError, KeyError, ValueError):
         return None
 
@@ -207,6 +214,7 @@ class Sampler:
         if self.fans_ok:
             try:
                 infos = self.fans.read()
+                s.fan_infos = infos
                 s.fan_duty = max((f.duty_percent for f in infos), default=None)
                 s.ec_temp = max((f.temp_c for f in infos), default=None) or None
             except HardwareError:
@@ -221,7 +229,7 @@ class Sampler:
         # RAM
         ram = _read_ram()
         if ram:
-            s.ram_used_gb, s.ram_total_gb = ram
+            s.ram_used_gb, s.ram_total_gb, s.swap_used_gb, s.swap_total_gb = ram
         # GPU
         gpu = _read_gpu()
         if gpu:

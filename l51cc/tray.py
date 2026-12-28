@@ -60,14 +60,16 @@ class TrayApp:
         self._build_menu()
         self.indicator.set_menu(self.menu)
 
-        try:
-            control.apply_saved_keyboard(self.kbd)
-        except HardwareError as exc:
-            _notify("Keyboard backlight", str(exc))
-        try:
-            control.apply_saved_power(self.power)
-        except HardwareError as exc:
-            _notify("CPU power", str(exc))
+        # A restart during automation must not overwrite the active temporary scene.
+        if not any(scenes.has_snapshot(key) for key in ("quiet", "game", "boost")):
+            try:
+                control.apply_saved_keyboard(self.kbd)
+            except HardwareError as exc:
+                _notify("Keyboard backlight", str(exc))
+            try:
+                control.apply_saved_power(self.power)
+            except HardwareError as exc:
+                _notify("CPU power", str(exc))
         if control.load_config().get("hotkeys_enabled", True):
             hotkeys.ensure_service()
         if dial.settings()["enabled"]:
@@ -256,7 +258,7 @@ class TrayApp:
         import threading
 
         def scan():
-            from l51cc.ui.git_page import _check_project, _discover_projects
+            from .git_workspace import _check_project, _discover_projects
 
             projects = [_check_project(p) for p in _discover_projects()]
             GLib.idle_add(self._handle_git_results, projects)

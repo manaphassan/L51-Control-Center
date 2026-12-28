@@ -91,8 +91,9 @@ _MODIFIER_KEYVALS = {
 }
 
 
-def _dropdown(labels: list[str]) -> Gtk.DropDown:
+def _dropdown(name: str, labels: list[str]) -> Gtk.DropDown:
     dd = Gtk.DropDown(model=Gtk.StringList.new(labels))
+    dd.update_property([Gtk.AccessibleProperty.LABEL], [name])
     dd.set_hexpand(True)
     return dd
 
@@ -115,7 +116,7 @@ class _Editor(Gtk.Box):
         self.heading = _label("", "heading")
         self.append(self.heading)
 
-        self.type_dd = _dropdown([label for _k, label in TYPES])
+        self.type_dd = _dropdown("Binding type", [label for _k, label in TYPES])
         self.type_dd.connect("notify::selected", self._on_type)
         self.append(self.type_dd)
 
@@ -125,13 +126,15 @@ class _Editor(Gtk.Box):
         # keyboard shortcut ----------------------------------------------------
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.keys_entry = Gtk.Entry(placeholder_text="Click here, then press the shortcut", hexpand=True)
+        self.keys_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Record keyboard shortcut"])
         self.keys_entry.set_editable(False)
         self._pending_mods: list[str] = []
         ctl = Gtk.EventControllerKey()
         ctl.connect("key-pressed", self._on_key)
         self.keys_entry.add_controller(ctl)
         box.append(self.keys_entry)
-        self.quick = _dropdown(["Quick pick…"] + [f"{label} ({dial.chord_text(c)})" for label, c in dial.SHORTCUT_PRESETS])
+        self.quick = _dropdown("Shortcut preset", ["Quick pick…"] + [
+                    f"{label} ({dial.chord_text(c)})" for label, c in dial.SHORTCUT_PRESETS])
         self.quick.connect("notify::selected", self._on_quick)
         box.append(self.quick)
         hint = _label(
@@ -144,7 +147,7 @@ class _Editor(Gtk.Box):
         # mouse ---------------------------------------------------------------
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._mouse_keys = list(dial.MOUSE_ACTIONS)
-        self.mouse_dd = _dropdown(list(dial.MOUSE_ACTIONS.values()))
+        self.mouse_dd = _dropdown("Mouse action", list(dial.MOUSE_ACTIONS.values()))
         box.append(self.mouse_dd)
         mods = Gtk.Box(spacing=12)
         self.mouse_mods: dict[str, Gtk.CheckButton] = {}
@@ -156,21 +159,23 @@ class _Editor(Gtk.Box):
         self.stack.add_named(box, "mouse")
 
         # multimedia -----------------------------------------------------------
-        self.media_dd = _dropdown([label for label, _v in MEDIA])
+        self.media_dd = _dropdown("Media action", [label for label, _v in MEDIA])
         self.stack.add_named(self.media_dd, "media")
 
         # L51 action -------------------------------------------------------------
         self._action_keys = [k for k in all_actions() if k != "none"]
-        self.action_dd = _dropdown([all_actions()[k].label for k in self._action_keys])
+        self.action_dd = _dropdown("L51 action", [all_actions()[k].label for k in self._action_keys])
         self.stack.add_named(self.action_dd, "action")
 
         # dial preset ------------------------------------------------------------
         self._dial_values = ["dial:cycle"] + [f"dial:mode:{m}" for m in dial.MODES]
-        self.dial_dd = _dropdown(["Next dial preset"] + [f"Switch dial to: {v.split(' (')[0]}" for v in dial.MODES.values()])
+        self.dial_dd = _dropdown("Dial preset", ["Next dial preset"] + [
+                    f"Switch dial to: {v.split(' (')[0]}" for v in dial.MODES.values()])
         self.stack.add_named(self.dial_dd, "dial")
 
         # run a program -------------------------------------------------------------
         self.run_entry = Gtk.Entry(placeholder_text="e.g. krita  or  /usr/bin/flameshot gui", hexpand=True)
+        self.run_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Command to run"])
         self.stack.add_named(self.run_entry, "run")
 
         # nothing -------------------------------------------------------------------
@@ -348,7 +353,11 @@ class _Key(Gtk.Button):
                 self.shown = label
                 # a zero-width space after "+" lets "Ctrl+Shift+N" wrap instead of stretching the key
                 self.text.set_label(label.replace("+", "+\u200b"))
-        self.set_tooltip_text(f"{dial.key_name(self.index).capitalize()}: {dial.describe(binding, long=True)}. Click to change.")
+        name = f"{dial.key_name(self.index).capitalize()}: {dial.describe(binding, long=True)}"
+        tooltip = f"{name}. Click to change."
+        if tooltip != self.get_tooltip_text():
+            self.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            self.set_tooltip_text(tooltip)
 
     def flash(self, on: bool) -> None:
         if on:
@@ -428,7 +437,7 @@ class HuionPage(Gtk.Box):
 
         # --- status banner --------------------------------------------------
         self._dot = status_dot("info", 14)
-        self._title = _label("", "title-3")
+        self._title = _label("", "title-3", wrap=True)
         self._sub = _label("", "dim-label", wrap=True)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
         texts.append(self._title)
@@ -468,7 +477,7 @@ class HuionPage(Gtk.Box):
         fixed.put(self._dial_note, DIAL_C[0] + DIAL_R + 8, DIAL_C[1] - 2)
         self.append(overlay)
         hint = _label("Click a key to change what it does. Press a key on the Keydial and it lights up here.",
-                      ["dim-label", "caption"])
+                      ["dim-label", "caption"], wrap=True)
         self.append(hint)
 
         # --- editor popover (one, moved to whichever key was clicked) ----------
@@ -540,6 +549,7 @@ class HuionPage(Gtk.Box):
         ):
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             btn = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER)
+            btn.update_property([Gtk.AccessibleProperty.LABEL], [f"Apply: {title}"])
             btn.connect("clicked", self._on_layout, name, title)
             row.add_suffix(btn)
             layouts.add(row)

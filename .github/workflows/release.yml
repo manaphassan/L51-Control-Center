@@ -20,7 +20,7 @@ jobs:
       - name: Install build tools
         run: >
           dnf -y install git-core tar gzip curl rpm-build desktop-file-utils python3-devel
-          systemd-rpm-macros
+          systemd-rpm-macros python3-pytest
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -29,6 +29,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Regression tests
+        run: python3 -m pytest -q
       - name: Build RPMs
         run: packaging/build-rpm.sh --outdir dist
       - name: Source archive
@@ -43,18 +45,18 @@ jobs:
             /^## / && found { exit }
             found { print }
           ' CHANGELOG.md > notes.md
+          test -s notes.md
           {
+            echo '### Install'
             echo
-            echo "### Install"
+            echo 'Fedora: download the attached unsigned binary RPM and install it with `sudo dnf install ./l51-control-center-*.noarch.rpm`. Installation starts the driver build service.'
             echo
-            echo '```sh'
-            echo 'sudo dnf copr enable manaphassan/l51-control-center   # once the COPR repo exists'
-            echo 'sudo dnf install l51-control-center'
-            echo '# or: sudo dnf install ./l51-control-center-*.noarch.rpm   (attached below)'
-            echo '```'
+            echo 'Source installations: close Control Center, run `bash install-app.sh` from the updated checkout, then restart the tray or sign out and back in.'
           } >> notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           tag_name: v${{ steps.v.outputs.version }}
           name: L51 Control Center ${{ steps.v.outputs.version }}
           body_path: notes.md

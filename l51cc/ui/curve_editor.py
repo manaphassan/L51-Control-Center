@@ -138,7 +138,7 @@ class CurveEditor(Gtk.DrawingArea):
         self._added_by_click = False
 
         self.set_content_height(240)
-        self.set_content_width(320)
+        self.set_content_width(260)
         self.set_hexpand(True)
         self.set_draw_func(self._draw)
 

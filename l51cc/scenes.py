@@ -48,6 +48,15 @@ DEFAULT_SCENES: dict[str, dict] = {
         "fans": {"mode": "curve", "curve": "balanced"},
         "power": {"profile": "balanced"},
     },
+    "creative": {
+        "title": "Creative",
+        "subtitle": "Performance power, warm white keys, discrete GPU and Huion shortcuts",
+        "icon": "applications-graphics-symbolic",
+        "kbd": {"effect": "none", "brightness": 160, "color": [255, 230, 200], "speed": 50},
+        "fans": {"mode": "auto"},
+        "power": {"profile": "performance"},
+        "creative_mode": True,
+    },
 }
 
 _RUNTIME = control._RUNTIME_DIR
@@ -64,9 +73,13 @@ def load_scenes() -> dict[str, dict]:
     if isinstance(saved, dict):
         for key, scene in saved.items():
             if isinstance(scene, dict):
-                scenes[key] = {**scenes.get(key, {}), **scene}
+                # A pre-existing user scene named Creative must not inherit new hardware settings.
+                if key == "creative" and not scene.get("creative_mode"):
+                    scenes[key] = dict(scene)
+                else:
+                    scenes[key] = {**scenes.get(key, {}), **scene}
     for key, scene in scenes.items():
-        scene["builtin"] = key in DEFAULT_SCENES
+        scene["builtin"] = key in DEFAULT_SCENES and (key != "creative" or bool(scene.get("creative_mode")))
     return scenes
 
 
@@ -238,7 +251,16 @@ def apply_scene(key: str, persist: bool = True) -> list[str]:
     scenes = load_scenes()
     if key not in scenes:
         raise HardwareError(f"unknown scene {key!r}")
-    return apply_parts(scenes[key], persist=persist)
+    scene = scenes[key]
+    problems = apply_parts(scene, persist=persist)
+    # Temporary game/quiet-hour snapshots own hardware only, not workspace preferences.
+    creative = bool(scene.get("creative_mode"))
+    if persist and creative != bool(control.load_config().get("creative_mode")):
+        try:
+            control.save_config(creative_mode=creative)
+        except OSError as exc:
+            problems.append(f"workspace: {exc}")
+    return problems
 
 
 # --------------------------------------------------------------------------- #

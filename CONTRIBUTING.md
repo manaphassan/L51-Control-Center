@@ -53,5 +53,5 @@ and service can be tested with fake devices (see `tests/test_core.py`).
 
 ## Releasing (maintainer)
 
-See [packaging/README.md](packaging/README.md#releasing): bump `VERSION`, the spec `Version:` and `CHANGELOG.md`, push to `main`,
+See [packaging/README.md](packaging/README.md#releasing): bump `VERSION`, `__version__` in `l51cc/__init__.py`, the spec `Version:` and `CHANGELOG.md`, push to `main`,
 and the release workflow tags and publishes the RPMs.

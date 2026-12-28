@@ -58,6 +58,8 @@ def summarise(scene: dict) -> str:
     p = scene.get("power")
     if p:
         bits.append(f"{PROFILES[p['profile']][0]} power" if "profile" in p else f"{p.get('pl1', '?')} W")
+    if scene.get("creative_mode"):
+        bits.extend(["Discrete GPU for L51 launches", "Huion shortcuts"])
     return " · ".join(bits) or "Empty scene"
 
 
@@ -92,7 +94,8 @@ class ScenesPage(Gtk.Box):
         all_scenes = scenes.load_scenes()
         active = scenes.active_scene()
         for key, scene in all_scenes.items():
-            row = Adw.ActionRow(title=scene.get("title", key), subtitle=summarise(scene))
+            title = scene.get("title", key)
+            row = Adw.ActionRow(title=title, subtitle=summarise(scene), use_markup=False)
             row.add_prefix(Gtk.Image.new_from_icon_name(scene.get("icon", "l51-star-symbolic")))
             if key == active:
                 tag = Gtk.Label(label="ACTIVE")
@@ -101,11 +104,14 @@ class ScenesPage(Gtk.Box):
                 row.add_suffix(tag)
             apply_btn = Gtk.Button(label="Apply")
             apply_btn.add_css_class("pill")
+            apply_btn.update_property([Gtk.AccessibleProperty.LABEL], [f"Apply {title} scene"])
             apply_btn.set_valign(Gtk.Align.CENTER)
             apply_btn.connect("clicked", self._on_apply, key)
             row.add_suffix(apply_btn)
             menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER)
             menu.add_css_class("flat")
+            menu.set_tooltip_text(f"Manage {title} scene")
+            menu.update_property([Gtk.AccessibleProperty.LABEL], [f"Manage {title} scene"])
             pop = Gtk.Popover()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             for label, handler in (
@@ -134,6 +140,8 @@ class ScenesPage(Gtk.Box):
         old = scenes.load_scenes()[key]
         new = scenes.scene_from_current(old.get("title", key), old.get("icon", "l51-star-symbolic"))
         new["subtitle"] = old.get("subtitle", new["subtitle"])
+        if old.get("creative_mode"):
+            new["creative_mode"] = True
         scenes.save_scene(key, new)
         self.toast(f"{new['title']} updated from your current settings")
         self.on_changed()

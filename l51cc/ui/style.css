@@ -1,9 +1,8 @@
-/* ===== L51 Control Center — Metro Design ================================= */
-/*
- * Design language: flat, typography-driven, grid-based, content-first.
- * Sharp geometry (2-3 px radius), accent left-borders, no gratuitous
- * shadows or gradients.  Purposeful animation only.
- */
+/* L51 Precision — keep light and high-contrast surfaces native. */
+.l51-content, .l51-sidebar { font-family: "Adwaita Sans", sans-serif; }
+.graphite .l51-content { background-color: #101114; color: #f1f2f5; }
+.graphite .l51-sidebar { background-color: #18191d; color: #f1f2f5; }
+.graphite .l51-content .stat-card { background-color: #202126; }
 
 /* --- Keyframe Animations (purposeful only) ------------------------------- */
 @keyframes pulse {
@@ -19,39 +18,49 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* --- Metro Tiles / Stat Cards -------------------------------------------- */
 .stat-card {
   padding: 14px 16px;
-  border-radius: 3px;
-  border-left: 3px solid @accent_bg_color;
+  border-radius: 8px;
+  border: 1px solid alpha(currentColor, 0.09);
   box-shadow: none;
-  transition: background 0.12s ease;
 }
-.stat-card:hover {
-  background: alpha(@accent_bg_color, 0.05);
+.metrics .stat-card { padding: 11px 14px; }
+.gpu-apps > row { padding: 10px 14px; }
+.metrics button.metric {
+  padding: 0;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+}
+.metrics button.metric:hover .stat-card,
+.metrics button.metric:focus-visible .stat-card { border-color: @accent_color; }
+.stat-card.active-profile {
+  border-left: 3px solid @accent_bg_color;
+  padding: 12px 16px;
 }
 .card-title {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-  opacity: 0.45;
+  font-size: 0.85em;
+  font-weight: 700;
+  letter-spacing: 1px;
+  opacity: 0.82;
 }
 .big-number {
-  font-size: 36px;
-  font-weight: 300;
-  letter-spacing: -1.5px;
+  font-family: monospace;
+  font-size: 2.5em;
+  font-weight: 500;
+  letter-spacing: -1px;
 }
 .big-unit {
   font-size: 14px;
   font-weight: 600;
-  opacity: 0.4;
-  margin-bottom: 10px;
+  opacity: 0.78;
+  margin-bottom: 6px;
   margin-left: 3px;
 }
 .sub {
-  font-size: 11px;
-  opacity: 0.5;
-  letter-spacing: 0.3px;
+  font-size: 0.94em;
+  opacity: 0.78;
 }
 
 /* Tabular figures — numbers stay still while values update */
@@ -60,33 +69,30 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* --- Per-tile accent colours (dashboard) --------------------------------- */
-.metro-temp    { border-left-color: #ff9800; }
-.metro-fan     { border-left-color: #2196f3; }
-.metro-load    { border-left-color: #ab47bc; }
-.metro-kbd     { border-left-color: #66bb6a; }
-.metro-power   { border-left-color: #ffc107; }
-.metro-session { border-left-color: #26c6da; }
+/* Preserve accents on the workspace integration cards. */
+.metro-fan, .metro-load, .metro-kbd, .metro-session { border-left-color: @accent_bg_color; }
 
 /* --- Typography ---------------------------------------------------------- */
 .section-title {
-  font-size: 20px;
-  font-weight: 300;
-  letter-spacing: 0.5px;
+  font-size: 1.35em;
+  font-weight: 600;
 }
 .hero-title {
-  font-size: 24px;
-  font-weight: 300;
+  font-size: 1.75em;
+  font-weight: 600;
 }
 
-/* --- Metro Chip / Toggle Buttons ----------------------------------------- */
+/* --- Actions and selection ----------------------------------------------- */
+.l51-content button:focus-visible, .sidebar-list row:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
 .chip {
-  border-radius: 2px;
-  padding: 6px 18px;
-  min-height: 0;
+  border-radius: 6px;
+  padding: 6px 14px;
+  min-height: 20px;
   font-weight: 600;
-  font-size: 12px;
-  letter-spacing: 0.5px;
+  font-size: 0.95em;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .chip:checked {
@@ -95,15 +101,15 @@
 }
 
 .pill {
-  border-radius: 2px;
+  border-radius: 6px;
   transition: background 0.1s ease, opacity 0.1s ease;
 }
 .pill:hover { opacity: 0.85; }
 
 /* --- Profile Cards ------------------------------------------------------- */
 .profile-card {
-  border-radius: 3px;
-  padding: 16px 18px;
+  border-radius: 8px;
+  padding: 14px 16px;
   min-height: 0;
   border-left: 3px solid transparent;
   box-shadow: none;
@@ -114,9 +120,8 @@
   border-left-color: @accent_bg_color;
 }
 .profile-title {
-  font-size: 16px;
-  font-weight: 300;
-  letter-spacing: 0.3px;
+  font-size: 1.15em;
+  font-weight: 600;
 }
 
 /* --- Sliders ------------------------------------------------------------- */
@@ -138,22 +143,24 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 
 /* --- Sidebar ------------------------------------------------------------- */
 .sidebar-list row {
-  border-radius: 0;
-  margin: 1px 4px;
-  padding: 6px 4px;
+  border-radius: 5px;
+  margin: 1px 8px;
+  padding: 2px 4px;
   border-left: 3px solid transparent;
   transition: background 0.1s ease, border-color 0.1s ease;
 }
 .sidebar-list row:selected {
+  background-color: alpha(@accent_bg_color, 0.15);
   border-left-color: @accent_bg_color;
+  font-weight: 600;
 }
 
-/* Metro section headers in sidebar */
+.sidebar-list row.section-header { padding: 0; }
 .metro-section {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-  opacity: 0.35;
+  font-size: 0.83em;
+  font-weight: 700;
+  letter-spacing: 1px;
+  opacity: 0.76;
 }
 
 /* --- Status Indicators --------------------------------------------------- */
@@ -174,9 +181,9 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 
 /* --- Status Chip --------------------------------------------------------- */
 .status-chip {
-  border-radius: 2px;
-  padding: 4px 14px;
-  font-size: 11px;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 0.9em;
   font-weight: 700;
   letter-spacing: 0.5px;
   background: alpha(@success_color, 0.12);
@@ -188,9 +195,9 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 
 /* --- Scene Tiles --------------------------------------------------------- */
 .scene-tile {
-  border-radius: 3px;
-  padding: 16px 18px;
-  min-height: 0;
+  border-radius: 6px;
+  padding: 6px 12px;
+  min-height: 26px;
   border-left: 3px solid transparent;
   box-shadow: none;
   transition: background 0.12s ease, border-color 0.12s ease;
@@ -202,13 +209,13 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
   background: alpha(@accent_bg_color, 0.14);
   border-left-color: @accent_bg_color;
 }
-.scene-title { font-size: 15px; font-weight: 600; }
+.scene-title { font-weight: 600; }
 
 /* --- Boost Button -------------------------------------------------------- */
 .boost-btn {
-  border-radius: 2px;
+  border-radius: 6px;
   font-weight: 700;
-  padding: 10px 20px;
+  padding: 6px 14px;
   letter-spacing: 0.5px;
   transition: background 0.12s ease;
 }
@@ -220,7 +227,7 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 
 /* --- Effect Tiles (animation previews) ----------------------------------- */
 .effect-tile {
-  border-radius: 3px;
+  border-radius: 8px;
   padding: 6px;
   min-height: 0;
   border: 1px solid transparent;
@@ -231,8 +238,8 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
   background: alpha(@accent_bg_color, 0.08);
 }
 .effect-tile-label {
-  font-weight: 700;
-  font-size: 11px;
+  font-weight: 600;
+  font-size: 0.94em;
   margin-top: 4px;
   letter-spacing: 0.3px;
 }
@@ -250,7 +257,7 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 /* ===== AI Page Components ================================================ */
 
 .ai-guide-card {
-  border-radius: 3px;
+  border-radius: 8px;
   padding: 16px 20px;
   border-left: 3px solid @accent_bg_color;
   background: alpha(@accent_bg_color, 0.04);
@@ -261,7 +268,7 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
   padding: 10px 14px;
   border-radius: 2px;
   font-weight: 600;
-  opacity: 0.6;
+  opacity: 0.82;
   transition: opacity 0.15s ease, background 0.15s ease;
 }
 .ai-step:checked { opacity: 1.0; background: alpha(@accent_bg_color, 0.08); }
@@ -273,7 +280,7 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 .git-status-ok, .git-status-warn, .git-status-error {
   border-radius: 2px;
   padding: 3px 10px;
-  font-size: 10px;
+  font-size: 0.9em;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
@@ -286,10 +293,9 @@ scale.sat trough { min-height: 10px; border-radius: 1px; }
 .provider-badge {
   border-radius: 2px;
   padding: 3px 10px;
-  font-size: 10px;
+  font-size: 0.9em;
   font-weight: 700;
   letter-spacing: 0.5px;
-  opacity: 0.7;
   background: alpha(@accent_bg_color, 0.10);
-  color: @accent_bg_color;
+  color: @window_fg_color;
 }

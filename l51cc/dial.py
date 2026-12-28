@@ -244,6 +244,10 @@ def settings() -> dict:
     except (TypeError, ValueError):
         divider = 1
     buttons = {DIAL_PRESS: "dial:cycle"}
+    if cfg.get("creative_mode"):
+        # Saved bindings below take priority, including deliberately disabled keys.
+        buttons.update({0: "keys:ctrl+z", 1: "keys:ctrl+shift+z", 2: "keys:[", 3: "keys:]",
+                        16: "keys:space", 17: "keys:ctrl+s"})
     saved = cfg.get("pad_buttons")
     if isinstance(saved, dict):
         for key, value in saved.items():

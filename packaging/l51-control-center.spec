@@ -1,11 +1,13 @@
 # Pinned upstream driver source (bundled so the install works offline and is reproducible).
 %global tuxedo_commit 07a681fc52c4ae0c90991247c1c1d8a62740eda4
+# Hash the tar stream, independent of GitHub's gzip implementation.
+%global tuxedo_tar_sha256 9ec3724541c441bcdf8e61614329b5da8ec56468f14faebe2e9f48fbd892e7a6
 %global app_id io.github.manaphassan.L51ControlCenter
 
 Name:           l51-control-center
-Version:        0.4.0
+Version:        0.5.0
 Release:        1%{?dist}
-Summary:        Keyboard lighting, fans and CPU power control for the Level51 NH50_70RH (Clevo)
+Summary:        Level51 laptop controls, GPU selection and system monitor
 License:        MIT AND GPL-2.0-only
 URL:            https://github.com/manaphassan/L51-Control-Center
 Source0:        %{name}-%{version}.tar.gz
@@ -19,8 +21,9 @@ BuildRequires:  desktop-file-utils
 Requires:       python3
 Requires:       python3-gobject
 Requires:       python3-cairo
-Requires:       gtk4
-Requires:       libadwaita
+# First stable GTK series for libadwaita 1.7 (WrapBox and ToggleGroup).
+Requires:       gtk4 >= 4.18
+Requires:       libadwaita >= 1.7
 Requires:       libappindicator-gtk3
 Requires:       polkit
 Requires:       pulseaudio-utils
@@ -39,12 +42,18 @@ Recommends:     wireplumber
 Recommends:     libnotify
 Recommends:     python3-markdown
 Recommends:     webkitgtk6.0
+Recommends:     git-core
+Suggests:       switcheroo-control
+Suggests:       mangohud
+Suggests:       /usr/bin/nvidia-smi
 
 %description
 L51 Control Center is a tray app, window and command line for the Level51 NH50_70RH
 (Clevo NH50/NH70) laptop: scenes, Boost and game auto-switch, keyboard lighting with
 animations / key glow / music reactive effects, fan curves behind a thermal safety guard,
-CPU power profiles and Fn hotkeys. It also sets up a Huion Keydial mini K20: a window that
+CPU power profiles and Fn hotkeys. Choose a GPU for individual apps, inspect running GPU
+processes and track system resources in a full or compact monitor.
+It also sets up a Huion Keydial mini K20: a window that
 draws the device, per-key shortcuts / mouse buttons / actions, and a filtered dial with presets.
 
 It uses the tuxedo-drivers kernel modules (bundled as source, GPL-2.0). They are built and
@@ -54,8 +63,11 @@ update. With Secure Boot enabled the akmods signing key must be enrolled once
 
 %prep
 %autosetup -n %{name}-%{version}
+gzip -dc %{SOURCE1} > driver-source.tar
+echo '%{tuxedo_tar_sha256}  driver-source.tar' | sha256sum -c -
 mkdir tuxedo-drivers
-tar -xzf %{SOURCE1} -C tuxedo-drivers --strip-components=1
+tar -xf driver-source.tar -C tuxedo-drivers --strip-components=1
+rm driver-source.tar
 cp tuxedo-drivers/LICENSE LICENSE.tuxedo-drivers
 
 %build
@@ -97,12 +109,12 @@ cat > %{buildroot}%{_datadir}/applications/%{app_id}.desktop <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=L51 Control Center
-Comment=Keyboard lighting, fans and CPU power for the Level51 NH50_70RH
+Comment=Control Level51 lighting, fans and CPU power, choose per-app GPUs and monitor system resources
 Exec=l51cc window
 Icon=l51cc
 Terminal=false
-Categories=System;Settings;HardwareSettings;
-Keywords=keyboard;rgb;fan;power;level51;clevo;huion;keydial;tablet;
+Categories=Settings;HardwareSettings;
+Keywords=keyboard;rgb;fan;power;level51;clevo;huion;keydial;tablet;gpu;nvidia;graphics;monitor;cpu;memory;processes;
 StartupNotify=true
 DESKTOP
 cat > %{buildroot}%{_sysconfdir}/xdg/autostart/l51cc-tray.desktop <<'AUTOSTART'
@@ -158,7 +170,12 @@ fi
 %{_datadir}/icons/hicolor/scalable/apps/l51cc.svg
 
 %changelog
-* Sat Dec 06 2026 manaphassan - 0.4.0-1
+* Mon Dec 28 2026 manaphassan - 0.5.0-1
+- Add per-app GPU selection, GPU activity and full and compact system monitors
+- Add device health reporting, Creative mode, command palette and local settings recovery
+- Require GTK 4.18 and libadwaita 1.7 and verify pinned driver sources
+
+* Sun Dec 06 2026 manaphassan - 0.4.0-1
 - Metro design language: flat tiles, accent borders, organised sidebar, desktop-wide layout
 - Git workspace dashboard with Metro card grid, breadcrumb nav, markdown README viewer
 - Obsidian-style knowledge graph with force simulation, gravity, glow and community filtering

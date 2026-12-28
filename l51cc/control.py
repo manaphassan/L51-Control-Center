@@ -9,7 +9,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from datetime import datetime
+from pathlib import Path
 
 from . import curves
 from .hw import FAN_MIN_PERCENT, Fans, HardwareError, Keyboard, cpu_package_temp
@@ -35,24 +38,82 @@ ANIM_PID = os.path.join(_RUNTIME_DIR, "anim.pid")
 
 
 # --------------------------------------------------------------------------- #
-# Saved settings (keyboard only: fans always start in auto for safety)
+# Saved settings and private, local recovery points
 # --------------------------------------------------------------------------- #
-def load_config() -> dict:
+def _read_config() -> dict:
     try:
         with open(_CONFIG_FILE) as f:
-            return json.load(f)
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(cfg, dict):
+        raise ValueError("Invalid configuration file")
+    return cfg
+
+
+def load_config() -> dict:
+    try:
+        return _read_config()
     except (OSError, ValueError):
         return {}
 
 
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
+        try:
+            json.dump(data, tmp, indent=2, allow_nan=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
 def save_config(**updates) -> None:
-    cfg = load_config()
+    cfg = _read_config()
     cfg.update(updates)
-    os.makedirs(_CONFIG_DIR, exist_ok=True)
-    tmp = _CONFIG_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(cfg, f, indent=2)
-    os.replace(tmp, _CONFIG_FILE)
+    _write_json(Path(_CONFIG_FILE), cfg)
+
+
+def color_scheme(cfg: dict) -> str:
+    # Before 0.5 the appearance selector lived on the AI page.
+    return cfg.get('ui_color_scheme', cfg.get('ai', {}).get('color_scheme', 'system'))
+
+
+def list_backups() -> list[Path]:
+    return sorted((Path(_CONFIG_DIR) / 'backups').glob('l51-*.json'), reverse=True)
+
+
+def backup_config() -> Path:
+    settings = _read_config()
+    settings['ui_color_scheme'] = color_scheme(settings)
+    settings.pop('ai', None)
+    stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S-%f')
+    path = Path(_CONFIG_DIR) / 'backups' / f'l51-{stamp}.json'
+    _write_json(path, {'format': 1, 'settings': settings})
+    return path
+
+
+def restore_config(path: Path) -> Path:
+    """Restore only private local snapshots, preserving current AI credentials."""
+    if path not in list_backups() or path.is_symlink() or not path.is_file():
+        raise ValueError('Not a local L51 backup')
+    st = path.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o077 or st.st_size > 4 * 1024 * 1024:
+        raise ValueError('Backup must be private and under 4 MiB')
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or data.get('format') != 1:
+        raise ValueError('Unsupported backup format')
+    settings = data.get('settings')
+    if not isinstance(settings, dict) or 'ai' in settings or settings.get('ui_color_scheme') not in ('system', 'light', 'dark'):
+        raise ValueError('Invalid backup settings')
+    current = _read_config()
+    if 'ai' in current:
+        settings['ai'] = current['ai']
+    undo = backup_config()
+    _write_json(Path(_CONFIG_FILE), settings)
+    return undo
 
 
 def kbd_state(kbd: Keyboard) -> dict:

@@ -3,6 +3,25 @@
 All notable changes to L51 Control Center. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.5.0
+
+### Added
+- System Monitor with per-CPU usage, memory and swap history, searchable process readings, storage and battery status, and a compact window.
+- GPU Manager with app discovery, per-app overrides, live readings and NVIDIA process memory. Preferences apply to launches from L51.
+- Creative scene, Huion shortcuts for unassigned keys, and a searchable command palette (`Ctrl+K`).
+- Settings (`Ctrl+,`) with appearance controls, About, and local backups. Restoring creates a recovery copy and preserves AI credentials.
+
+### Changed
+- Refined the dashboard, app and tray icons, responsive layouts, keyboard focus and accessible labels.
+- Deferred secondary pages, removed duplicate fan reads and moved telemetry off the GTK thread.
+- Source installs now copy the app into the user data directory. Rerun `bash install-app.sh` after updating; existing settings are retained.
+- Fedora packages require GTK 4.18+ and libadwaita 1.7+. Builds verify the pinned driver archive and application version.
+
+### Fixed
+- Moving a source checkout after installing no longer breaks the desktop launcher or tray autostart.
+- The GTK 3 tray can scan Git workspaces without importing GTK 4. Restarting the tray skips saved lighting and CPU defaults while a temporary scene snapshot exists.
+- Config writes use private, uniquely named temporary files. Invalid configuration files are not silently replaced.
+
 ## 0.4.0
 
 ### Added

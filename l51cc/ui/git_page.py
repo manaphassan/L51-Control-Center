@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import threading
-import time
+from functools import cache
 from pathlib import Path
 from typing import Callable
 
@@ -19,37 +18,18 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 from .helpers import _label  # noqa: E402
 
 try:
-    gi.require_version("WebKit", "6.0")
-    from gi.repository import WebKit  # noqa: E402
-    HAS_WEBKIT = True
-except (ValueError, ImportError):
-    HAS_WEBKIT = False
-
-try:
     import markdown as _md
     HAS_MARKDOWN = True
 except ImportError:
     HAS_MARKDOWN = False
 
 from .. import control  # noqa: E402
+from ..git_workspace import _check_project, _discover_projects  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GRAPHIFY_BIN = os.path.expanduser("~/.local/bin/graphify")
 GRAPH_VIEWER_HTML = os.path.join(HERE, "graph_viewer.html")
-LANG_MAP = {
-    "py": "Python", "kt": "Kotlin", "java": "Java", "js": "JavaScript",
-    "ts": "TypeScript", "go": "Go", "rs": "Rust", "cpp": "C++", "c": "C",
-    "sh": "Bash", "css": "CSS", "html": "HTML", "md": "Markdown",
-}
 REFRESH_SECONDS = 15
-
-# Cache parsed graph.json stats keyed by (path, mtime) to avoid re-parsing
-# multi-MB files every refresh cycle.
-_graph_cache: dict[tuple[str, float], dict] = {}
-
-# Cache commit-activity histograms keyed by (path, head_sha) so unchanged
-# repos skip the git-log scan on every refresh cycle.
-_activity_cache: dict[tuple[str, str], list[int]] = {}
 
 # Dark-themed HTML wrapper for rendered markdown
 _MD_HTML_TEMPLATE = """
@@ -84,174 +64,6 @@ hr { border: none; border-top: 1px solid #333; margin: 20px 0; }
 
 
 # --------------------------------------------------------------------------- #
-# Data helpers
-# --------------------------------------------------------------------------- #
-
-def _discover_projects(root: str | None = None) -> list[str]:
-    """Return project directories: either from config or by scanning root."""
-    cfg = control.load_config()
-    git_cfg = cfg.get("git", {})
-
-    # Explicit project list overrides root scan
-    saved = git_cfg.get("projects")
-    if saved and isinstance(saved, list):
-        return [p for p in saved if Path(p).is_dir()]
-
-    # Use configured root or default ~/Projects
-    scan_root = root or git_cfg.get("root_path") or str(Path.home() / "Projects")
-    scan_root = os.path.expanduser(scan_root)
-    if not Path(scan_root).is_dir():
-        return []
-    return sorted(
-        str(d) for d in Path(scan_root).iterdir()
-        if d.is_dir() and not d.name.startswith(".")
-    )
-
-
-def _check_project(path: str) -> dict:
-    """Gather git status, graph info, and README for a project."""
-    info: dict = {
-        "name": Path(path).name, "path": path,
-        "status": "no-repo", "branch": "", "last_commit": "",
-        "last_commit_time": "", "uncommitted": 0, "changed_files": [],
-        "has_remote": False, "remote_url": "", "ahead": 0, "behind": 0,
-        "has_graph": False, "nodes": 0, "edges": 0, "communities": 0,
-        "languages": [], "graph_updated": "",
-        "readme": "", "has_readme": False,
-        "total_commits": 0,
-        "commit_activity": [],
-    }
-    if not (Path(path) / ".git").is_dir():
-        return info
-
-    def _git(*args, timeout=5):
-        return subprocess.run(
-            ["git", *args], cwd=path,
-            capture_output=True, text=True, timeout=timeout,
-        )
-
-    try:
-        # Branch
-        p = _git("branch", "--show-current")
-        info["branch"] = p.stdout.strip() or "detached"
-
-        # Status
-        p = _git("status", "--short")
-        lines = [ln for ln in p.stdout.strip().splitlines() if ln.strip()]
-        info["uncommitted"] = len(lines)
-        info["changed_files"] = lines[:25]
-        info["status"] = "clean" if not lines else "dirty"
-
-        # Last commit
-        p = _git("log", "--oneline", "-1", "--format=%h %s")
-        info["last_commit"] = p.stdout.strip()
-        p = _git("log", "-1", "--format=%ar")
-        info["last_commit_time"] = p.stdout.strip()
-
-        # Total commits
-        p = _git("rev-list", "--count", "HEAD")
-        if p.returncode == 0:
-            info["total_commits"] = int(p.stdout.strip())
-
-        # Commit activity (last 30 days, one count per day)
-        head_sha = info.get("last_commit", "")[:7]
-        cache_key = (path, head_sha)
-        if cache_key in _activity_cache:
-            info["commit_activity"] = _activity_cache[cache_key]
-        else:
-            p = _git("log", "--format=%aI", "--since=30 days ago")
-            if p.returncode == 0:
-                from collections import Counter
-                from datetime import date, timedelta
-                day_counts = Counter(
-                    line[:10] for line in p.stdout.strip().splitlines() if line
-                )
-                today = date.today()
-                info["commit_activity"] = [
-                    day_counts.get(
-                        (today - timedelta(days=29 - i)).isoformat(), 0
-                    )
-                    for i in range(30)
-                ]
-            _activity_cache[cache_key] = info["commit_activity"]
-
-        # Remote
-        p = _git("remote", "-v")
-        info["has_remote"] = bool(p.stdout.strip())
-        for line in p.stdout.strip().splitlines():
-            if "(fetch)" in line:
-                parts = line.split()
-                info["remote_url"] = parts[1] if len(parts) >= 2 else ""
-                break
-
-        # Ahead/behind
-        p = _git("rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-        if p.returncode == 0:
-            parts = p.stdout.strip().split()
-            if len(parts) == 2:
-                info["ahead"], info["behind"] = int(parts[0]), int(parts[1])
-
-        # Graphify — use mtime-keyed cache to avoid re-parsing large files
-        gj = Path(path) / "graphify-out" / "graph.json"
-        if gj.is_file():
-            info["has_graph"] = True
-            mtime = gj.stat().st_mtime
-            cache_key = (str(gj), mtime)
-            if cache_key in _graph_cache:
-                info.update(_graph_cache[cache_key])
-            else:
-                # Evict stale entries for this path (different mtime)
-                for k in [k for k in _graph_cache if k[0] == str(gj)]:
-                    del _graph_cache[k]
-                info["graph_updated"] = time.strftime(
-                    "%Y-%m-%d %H:%M", time.localtime(mtime)
-                )
-                d = json.loads(gj.read_text())
-                info["nodes"] = len(d.get("nodes", []))
-                info["edges"] = len(d.get("links", []))
-                communities: set[int] = set()
-                langs: set[str] = set()
-                for n in d.get("nodes", []):
-                    c = n.get("community")
-                    if c is not None:
-                        communities.add(c)
-                    src = n.get("source_file", "")
-                    if "." in src:
-                        ext = src.rsplit(".", 1)[-1].lower()
-                        if ext in LANG_MAP:
-                            langs.add(LANG_MAP[ext])
-                info["communities"] = len(communities)
-                info["languages"] = sorted(langs)
-                _graph_cache[cache_key] = {
-                    "graph_updated": info["graph_updated"],
-                    "nodes": info["nodes"],
-                    "edges": info["edges"],
-                    "communities": info["communities"],
-                    "languages": info["languages"],
-                }
-        else:
-            # Graph file removed — clear any stale cache entries for this path
-            gj_str = str(gj)
-            for k in [k for k in _graph_cache if k[0] == gj_str]:
-                del _graph_cache[k]
-
-        # README
-        for name in ("README.md", "README.rst", "README.txt", "README"):
-            readme_path = Path(path) / name
-            if readme_path.is_file():
-                try:
-                    info["readme"] = readme_path.read_text(errors="replace")[:8000]
-                    info["has_readme"] = True
-                except OSError:
-                    pass
-                break
-
-    except Exception:
-        info["status"] = "error"
-    return info
-
-
-# --------------------------------------------------------------------------- #
 # Small widget helpers
 # --------------------------------------------------------------------------- #
 
@@ -272,9 +84,20 @@ def _status_css(status: str) -> str:
     return {"clean": "ok", "dirty": "warn", "no-repo": "bad", "error": "bad"}.get(status, "bad")
 
 
-def _create_graph_webview(graph_json_path: str, height: int = 500) -> "WebKit.WebView | None":
+@cache
+def _webkit():
+    try:
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import WebKit
+        return WebKit
+    except (ValueError, ImportError):
+        return None
+
+
+def _create_graph_webview(graph_json_path: str, height: int = 500) -> Gtk.Widget | None:
     """Create a WebView with the Obsidian-style graph viewer, injecting graph data."""
-    if not HAS_WEBKIT or not os.path.isfile(GRAPH_VIEWER_HTML):
+    WebKit = _webkit()
+    if not WebKit or not os.path.isfile(GRAPH_VIEWER_HTML):
         return None
     try:
         graph_data = Path(graph_json_path).read_text()
@@ -321,7 +144,7 @@ class _GraphWindow(Adw.Window):
             default_width=1200,
             default_height=800,
         )
-        if not HAS_WEBKIT:
+        if not _webkit():
             return
 
         toolbar = Adw.ToolbarView()
@@ -558,7 +381,7 @@ class _ProjectDetail(Gtk.Box):
                 browser_btn.add_css_class("pill")
                 browser_btn.connect("clicked", lambda *_, f=str(graph_html): self._xdg_open(f))
                 btn_box.append(browser_btn)
-                if HAS_WEBKIT:
+                if _webkit():
                     fullscreen_btn = Gtk.Button(label="Fullscreen")
                     fullscreen_btn.add_css_class("pill")
                     fullscreen_btn.connect(
@@ -586,7 +409,7 @@ class _ProjectDetail(Gtk.Box):
         if project["has_readme"]:
             readme_grp = Adw.PreferencesGroup(title="README")
 
-            if HAS_WEBKIT and HAS_MARKDOWN and project["readme"]:
+            if HAS_MARKDOWN and project["readme"] and (WebKit := _webkit()):
                 # Render markdown to styled HTML in WebKit
                 html_body = _md.markdown(
                     project["readme"],
@@ -730,7 +553,11 @@ class _ProjectCard(Gtk.Button):
 
         # Header: name + status dot
         header = Gtk.Box(spacing=8)
-        header.append(_label(project["name"], ["section-title"]))
+        name = _label(project["name"], ["section-title"])
+        name.set_max_width_chars(28)
+        name.set_ellipsize(Pango.EllipsizeMode.END)
+        name.set_tooltip_text(project["name"])
+        header.append(name)
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         header.append(spacer)
@@ -739,10 +566,14 @@ class _ProjectCard(Gtk.Button):
 
         # Branch
         if project["branch"]:
-            col.append(_label(project["branch"], ["sub"]))
+            branch = _label(project["branch"], ["sub"])
+            branch.set_max_width_chars(28)
+            branch.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            branch.set_tooltip_text(project["branch"])
+            col.append(branch)
 
         # Metrics row
-        metrics = Gtk.Box(spacing=16)
+        metrics = Adw.WrapBox(child_spacing=16, line_spacing=6)
         metrics.set_margin_top(6)
         if project["uncommitted"]:
             metrics.append(self._metric(str(project["uncommitted"]), "uncommitted"))
@@ -761,7 +592,7 @@ class _ProjectCard(Gtk.Button):
 
         # Languages
         if project["languages"]:
-            lang_box = Gtk.Box(spacing=4)
+            lang_box = Adw.WrapBox(child_spacing=4, line_spacing=4)
             lang_box.set_margin_top(4)
             for lang in project["languages"][:4]:
                 lang_box.append(_label(lang, ["provider-badge"]))
@@ -811,8 +642,9 @@ class GitPage(Gtk.Box):
         banner.add_css_class("stat-card")
         banner.add_css_class("metro-session")
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
-        self._banner_title = _label("Scanning…", ["hero-title"])
+        self._banner_title = _label("Scanning…", ["hero-title"], wrap=True)
         self._banner_sub = _label("", ["sub"], wrap=True)
+        self._banner_sub.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         texts.append(self._banner_title)
         texts.append(self._banner_sub)
         banner.append(texts)
@@ -851,14 +683,16 @@ class GitPage(Gtk.Box):
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
         )
-        self._card_flow.set_min_children_per_line(2)
+        self._card_flow.set_min_children_per_line(1)
         self._card_flow.set_max_children_per_line(4)
         self._card_flow.set_row_spacing(12)
         self._card_flow.set_column_spacing(12)
         self._grid_view.append(self._card_flow)
 
         # --- Bulk actions ---
-        actions_box = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, margin_top=8, margin_bottom=12)
+        actions_box = Adw.WrapBox(
+            child_spacing=10, line_spacing=8, align=0.5, margin_top=8, margin_bottom=12,
+        )
         for label, tooltip, handler in [
             ("Commit All Dirty", "Commit all dirty repos", self._on_commit_all),
             ("Pull All", "Git pull all remotes", self._on_pull_all),

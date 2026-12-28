@@ -1,4 +1,4 @@
-/* Metro accent — bold, saturated violet. Loaded unless "Use system accent colour" is on. */
-@define-color accent_bg_color #6c3fff;
-@define-color accent_color    #9d7fff;
+/* Keep the action fill dark enough for white labels. */
+@define-color accent_bg_color #6840d9;
+@define-color accent_color    #8b6cff;
 @define-color accent_fg_color #ffffff;

@@ -69,8 +69,10 @@ class _Row:
         self.check = check
         if self.row.get_title() != check.title:
             self.row.set_title(check.title)
-        if self.row.get_subtitle() != check.detail:
-            self.row.set_subtitle(check.detail)
+        detail = f"{STATE_WORDS[check.state]} · {check.detail}"
+        if self.row.get_subtitle() != detail:
+            self.row.set_subtitle(detail)
+            self.button.update_property([Gtk.AccessibleProperty.LABEL], [f"Fix {check.title}"])
         set_dot_state(self.dot, check.state)
         show = bool(check.fix) and check.state != "ok"
         self.button.set_visible(show)
@@ -89,7 +91,7 @@ class HealthPage(Gtk.Box):
 
         # --- overall banner -------------------------------------------------
         self._banner_dot = status_dot("ok", 22)
-        self._banner_title = _label("Checking…", ["hero-title"])
+        self._banner_title = _label("Checking…", "hero-title", wrap=True)
         self._banner_sub = _label("", ["sub"], wrap=True)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
         texts.append(self._banner_title)
@@ -107,7 +109,7 @@ class HealthPage(Gtk.Box):
 
         self.connect("map", self._on_map)
         self.connect("unmap", self._on_unmap)
-        self._apply(health.run_checks())
+
 
     # -- refreshing ----------------------------------------------------------- #
     def refresh(self) -> None:
@@ -130,6 +132,10 @@ class HealthPage(Gtk.Box):
         self._busy = False
         if checks is not None:
             self._apply(checks)
+        else:
+            set_dot_state(self._banner_dot, "warn")
+            self._banner_title.set_text("Checks unavailable")
+            self._banner_sub.set_text("Retrying automatically…")
         if self._again:
             self._again = False
             self.refresh()

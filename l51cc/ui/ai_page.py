@@ -252,7 +252,7 @@ class AiPage(Gtk.Box):
         self._chips: dict[str, Gtk.Button] = {}
         self._ai = control.load_config().get("ai", {})
         for b in (self._build_status_bar, self._build_guide, self._build_keys,
-                  self._build_backend, self._build_theme,
+                  self._build_backend,
                   self._build_tool_status, self._build_save):
             w = b()
             if w is not None:
@@ -264,14 +264,13 @@ class AiPage(Gtk.Box):
             if t: chip.connect("clicked", lambda _b, w=t: w.grab_focus())
         self.connect("map", self._on_map)
         self.connect("unmap", self._on_unmap)
-        self._apply_scheme({"system": 0, "light": 1, "dark": 2}.get(
-            self._ai.get("color_scheme", "system"), 0))
+
 
     def _build_status_bar(self) -> Gtk.Widget:
         bar = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
             homogeneous=True,
-            min_children_per_line=2,
+            min_children_per_line=1,
             max_children_per_line=4,
             row_spacing=8,
             column_spacing=10,
@@ -288,11 +287,13 @@ class AiPage(Gtk.Box):
             card.add_css_class("flat")
             card.add_css_class(accents.get(key, ""))
             card.set_tooltip_text(tip)
+            card.update_property([Gtk.AccessibleProperty.LABEL], [tip])
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=Gtk.Align.START)
             title_lbl = _label(key.upper(), ["card-title"])
             inner.append(title_lbl)
             status_lbl = _label("\u25cb " + lbl, ["section-title"])
             status_lbl.set_wrap(True)
+            status_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             status_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
             inner.append(status_lbl)
             card.set_child(inner)
@@ -321,8 +322,7 @@ class AiPage(Gtk.Box):
             ("3. Test & save",
              "Hit the test button to verify, then save — keys sync to all tools automatically"),
         ]:
-            r = Adw.ActionRow(title=title, subtitle=sub)
-            r.set_subtitle_lines(2)
+            r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=sub)
             g.add(r)
         dismiss = Gtk.Button(label="Dismiss guide", halign=Gtk.Align.END, margin_top=4)
         dismiss.add_css_class("flat")
@@ -392,13 +392,14 @@ class AiPage(Gtk.Box):
             bg.add(pr)
         else:
             self._aws_profile_row, self._aws_profile_choices = None, []
-        tb = Gtk.Box(spacing=8, margin_top=4)
+        tb = Adw.WrapBox(child_spacing=8, line_spacing=6, margin_top=4)
         self._bedrock_test_btn = Gtk.Button(label="Test Bedrock Connection")
         self._bedrock_test_btn.add_css_class("pill")
         self._bedrock_test_btn.set_tooltip_text("Verify credentials by listing models")
         self._bedrock_test_btn.connect("clicked", self._on_test_bedrock)
         tb.append(self._bedrock_test_btn)
         self._bedrock_result = _label("", ["sub"], wrap=True)
+        self._bedrock_result.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._bedrock_result.set_hexpand(True)
         tb.append(self._bedrock_result)
         bg.add(tb)
@@ -421,6 +422,7 @@ class AiPage(Gtk.Box):
         btn = Gtk.Button(icon_name="media-playback-start-symbolic",
                          tooltip_text=f"Test {name}", valign=Gtk.Align.CENTER)
         btn.add_css_class("flat")
+        btn.update_property([Gtk.AccessibleProperty.LABEL], [f"Test {name}"])
         btn.connect("clicked", self._on_test_key, cfg_key)
         row.add_suffix(btn)
         self._test_btns[cfg_key] = btn
@@ -446,27 +448,20 @@ class AiPage(Gtk.Box):
         self._omni_status = Adw.ActionRow(title="Status", subtitle="Checking…")
         self._omni_status.add_prefix(Gtk.Image.new_from_icon_name("network-server-symbolic"))
         omni.add(self._omni_status)
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.START, margin_top=4)
+        bb = Adw.WrapBox(child_spacing=8, line_spacing=6, halign=Gtk.Align.START, margin_top=4)
         for lbl, h, tip in [("Start", self._on_omni_start, "Launch OmniRoute"),
                              ("Stop", self._on_omni_stop, "Stop OmniRoute"),
                              ("Dashboard", self._on_omni_dashboard, "Open web dashboard")]:
             b = Gtk.Button(label=lbl)
             b.add_css_class("pill")
             b.set_tooltip_text(tip)
+            b.update_property([Gtk.AccessibleProperty.LABEL], [f"{lbl} — OmniRoute"])
             b.connect("clicked", h)
             bb.append(b)
         omni.add(bb)
         box.append(omni)
         return box
 
-    def _build_theme(self) -> Gtk.Widget:
-        g = Adw.PreferencesGroup(title="Appearance")
-        schemes = ["Follow system", "Force light", "Force dark"]
-        idx = {"system": 0, "light": 1, "dark": 2}.get(self._ai.get("color_scheme", "system"), 0)
-        self._theme_row = _combo("Color scheme", "Application color scheme", schemes, schemes[idx])
-        self._theme_row.connect("notify::selected", self._on_scheme_changed)
-        g.add(self._theme_row)
-        return g
 
     def _build_tool_status(self) -> Gtk.Widget:
         g = Adw.PreferencesGroup(title="Tool Status")
@@ -493,17 +488,6 @@ class AiPage(Gtk.Box):
         btn.connect("clicked", self._on_save)
         return btn
 
-    def _on_scheme_changed(self, row, _pspec) -> None:
-        idx = row.get_selected()
-        self._apply_scheme(idx)
-        ai = self._collect()
-        ai["color_scheme"] = {0: "system", 1: "light", 2: "dark"}.get(idx, "system")
-        control.save_config(ai=ai)
-
-    def _apply_scheme(self, idx: int) -> None:
-        Adw.StyleManager.get_default().set_color_scheme({
-            0: Adw.ColorScheme.DEFAULT, 1: Adw.ColorScheme.FORCE_LIGHT,
-            2: Adw.ColorScheme.FORCE_DARK}.get(idx, Adw.ColorScheme.DEFAULT))
 
     def _on_dismiss_guide(self, _btn) -> None:
         self._guide_wrapper.set_visible(False)
@@ -593,6 +577,8 @@ class AiPage(Gtk.Box):
 
     def _collect(self) -> dict:
         ai: dict = {ck: e.get_text().strip() for ck, e in self._entries.items()}
+        if "color_scheme" in self._ai:
+            ai["color_scheme"] = self._ai["color_scheme"]
         token = self._bedrock_single.get_text().strip()
         ai["aws_bearer_token"] = token
         ai["aws_bedrock_key"] = token  # backward compat
@@ -611,8 +597,7 @@ class AiPage(Gtk.Box):
 
     def _on_save(self, *_a) -> None:
         ai = self._collect()
-        ai["color_scheme"] = {0: "system", 1: "light", 2: "dark"}.get(
-            self._theme_row.get_selected(), "system")
+
         if self._ai.get("ai_guide_dismissed"): ai["ai_guide_dismissed"] = True
         control.save_config(ai=ai)
         _inject_env(ai)
@@ -669,9 +654,10 @@ class AiPage(Gtk.Box):
         return True
 
     def _refresh_status(self) -> None:
+        ep = self._omni_endpoint.get_text().strip() or "http://localhost:20128"
+
         def _check():
             res: dict = {}
-            ep = self._omni_endpoint.get_text().strip() or "http://localhost:20128"
             try:
                 req = urllib.request.Request(f"{ep}/v1/models")
                 with urllib.request.urlopen(req, timeout=2) as resp:
@@ -725,4 +711,5 @@ class AiPage(Gtk.Box):
             c = self._chips.get(k)
             if c and hasattr(c, '_status_lbl'):
                 c._status_lbl.set_label(txt)
+                c.update_property([Gtk.AccessibleProperty.DESCRIPTION], [txt])
         return False

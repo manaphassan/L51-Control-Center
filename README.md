@@ -11,7 +11,7 @@ window for the **Huion Keydial mini K20**.
 
 **The laptop**
 
-* **scenes**: Gaming / Work / Night / Stream (or your own) switch lighting, fans and CPU power in one click
+* **scenes**: Gaming / Work / Night / Stream / Creative (or your own) switch lighting, fans and CPU power in one click
 * **Boost** (Fn+B): performance power and maximum fans, press again to undo
 * **game auto-switch**: detects Steam / Lutris / Gamescope games, applies a scene, restores your settings when the game closes
 * keyboard backlight: brightness, colour, animations, **key-press glow** and **music-reactive lighting**
@@ -44,12 +44,17 @@ kernel modules (`clevo_acpi`, `clevo_wmi`, `tuxedo_keyboard`, `tuxedo_io`), whic
 
 ## Screenshots
 
+![Command palette with Creative selected](docs/screenshots/command-palette.png)
+
+![Settings and local backups](docs/screenshots/settings.png)
+
 | | |
 |---|---|
+| ![System Monitor](docs/screenshots/monitor.png) | ![Compact monitor](docs/screenshots/monitor-compact.png) |
 | ![Scenes](docs/screenshots/scenes.png) | ![Keyboard](docs/screenshots/keyboard.png) |
 | ![Fans](docs/screenshots/fans.png) | ![Hotkeys](docs/screenshots/hotkeys.png) |
 | ![Git workspace](docs/screenshots/git.png) | ![Health](docs/screenshots/health.png) |
-| ![Huion Keydial](docs/screenshots/huion.png) | |
+| ![Huion Keydial](docs/screenshots/huion.png) | ![GPU Manager](docs/screenshots/gpu.png) |
 
 ## Install
 
@@ -74,14 +79,19 @@ l51cc window              # or open "L51 Control Center" from the app launcher
 l51cc tray &
 ```
 
-Requirements: `kernel-devel` for the running kernel, `python3-gobject`, `python3-cairo`, `gtk4`, `libadwaita`,
+The per-user installer copies the app to `~/.local/share/l51cc/app/` (or `$XDG_DATA_HOME/l51cc/app/`). Moving the checkout is safe.
+To upgrade, close the app, rerun `bash install-app.sh` without sudo, check `~/.local/bin/l51cc --version`, and restart the tray and
+Keydial service or sign out and back in. The installer leaves settings and backups alone. For development, use `python3 -m l51cc window`
+from the checkout instead of the installed copy. Avoid mixing a per-user launcher with the RPM: the user desktop entry takes priority.
+
+Requirements: `kernel-devel` for the running kernel, `python3-gobject`, `python3-cairo`, GTK 4.18+, libadwaita 1.7+,
 `libappindicator-gtk3` (tray), `pulseaudio-utils` (`parec`, for the music effects). With Secure Boot on, the akmods key
 (`kmodgenca`) must already be enrolled. Optional: `huion-switcher` for the Keydial (the Health page installs it for you).
 
 There is nothing to re-run after kernel updates: `l51cc-drivers.service` checks at every boot whether the modules exist for the
 running kernel and, if not, builds and signs them (installing `kernel-devel-<version>` first when needed; Fedora's
 `kernel-devel-matched` normally already did). The tray notices when they appear and restarts itself.
-`bash install-drivers.sh --uninstall` removes everything.
+`bash install-drivers.sh --uninstall` removes the driver setup, not the app or your settings.
 
 ### Something not working?
 
@@ -90,11 +100,27 @@ output into bug reports.
 
 ## Window and tray
 
-`l51cc window` opens the control center (sidebar: Dashboard, Scenes, Keyboard, Fans, Power, Hotkeys, Huion, Health; shortcuts `Alt+1..8`):
+`l51cc window` opens the control center. `Alt+1..9` still opens Dashboard, Scenes, Keyboard, Fans, Power, Hotkeys, Huion, AI and Git respectively, independent of sidebar grouping.
 
-* **Dashboard**: status chip (*Running free* / *Power-limited at 45 W* / *Throttled by firmware* / *Thermal throttling*), scene tiles,
-  Boost button, Game mode switch, live CPU temperature / fans / load / watts with history, keyboard preview, CPU power, and
-  this session's peak temperature, average fan, throttle events and power-limited minutes.
+* **GPU** (`l51cc window --page gpu`): choose a global default for launches from this page, search for an app and choose
+  **Use global**, **System** (normal launcher behavior), **Integrated** (power saving) or **Discrete** (performance).
+  For Zed, fully quit the editor, search for **Zed**, choose **Discrete** on its row, then press ▶. Preferences persist; external shortcuts and running
+  apps are unchanged. Explicit GPU selection requires `switcheroo-control`; sandboxed apps or apps choosing their own device may ignore it.
+  **Scan apps** refreshes installed desktop entries and filters for likely GPU users based on GPU requests, known apps and categories.
+  It does not launch apps or change preferences. Choose **All apps** to remove the filter, or **Configured** to see saved overrides.
+  Device cards show the system default, Intel clock speed and NVIDIA load, temperature and VRAM where available. Expand
+  **NVIDIA processes** for live process IDs and memory use (`nvidia-smi` required). Preferences are not proof of GPU activity.
+
+* **System Monitor** (`l51cc window --page monitor`): CPU and GPU load, RAM and swap history (last 120 samples, about two minutes),
+  logical CPU activity, storage and power. Filter processes by name or PID and rank the top ten matches by CPU or resident memory.
+  CPU usage is per logical CPU, so a multithreaded process can exceed 100%. Shared pages may count toward more than one process's RSS.
+  Choose **Compact window** or search for `compact` in the command palette for a floating view. The charts share the dashboard sampler;
+  no process history is written to disk. Close the compact window or use its expand button to return to the full monitor.
+  While the page is visible, process and core readings update about every two seconds. Every 30 seconds L51 checks cached UDisks SMART
+  data (NVMe sysfs fallback) and any system batteries. Temperature, warnings, charge status, estimated full/design capacity and cycles
+  appear only when available. L51 does not start drive tests, request administrator access or change battery settings.
+* **Dashboard**: check performance limits, switch CPU profiles and scenes, or toggle Boost and Game mode. Live cards show CPU temperature,
+  GPU, memory, CPU load, fans and power. Cards with arrows open their controls. Keyboard lighting and session statistics sit below the metrics.
 * **Scenes**: apply, rename, delete or *Save current as scene…*; game auto-switch, quiet hours, MangoHud overlay preset.
 * **Keyboard**: live preview that mirrors the real LEDs (with radial key ripples), *Light* tab (brightness / hue / saturation /
   presets) and *Animation* tab with animated thumbnails of every effect.
@@ -106,7 +132,17 @@ output into bug reports.
   Keydial K20 is plugged in it also checks that `huion-switcher` is installed and the device is in tablet mode (pad buttons and
   dial), and offers to install it.
 
-The menu (top left) has *Reduce motion*, *Use system accent colour* (the app ships its own violet accent), the welcome tour and About.
+**Command palette:** press `Ctrl+K` in the window or click the search icon. Type a page, scene or app name, use ↑/↓ to choose,
+then Enter to run or Esc to cancel. Try `Creative`, `Scan GPU apps` or `Launch Zed`. App launches use the GPU page's effective preference.
+
+**Settings** (`Ctrl+,` or the gear button) contains the colour scheme, reduced motion, system accent, welcome tour and local backups.
+Select the version row for About, licence and issue reporting. The existing colour scheme is carried over from the old AI page.
+Use **Create backup** before upgrading. Choose a recovery point and **Restore…** to replace saved settings and close the window.
+A new recovery point is made first. Reopen the app and restart the tray to reload preferences. Backups are local JSON files in
+`~/.config/l51cc/backups/` (or `$XDG_CONFIG_HOME/l51cc/backups/`), not encrypted. They exclude AI settings, including API keys,
+but can include workspace paths and Huion commands. Keep them private and restore only your own trusted snapshots.
+When *Reduce motion* is off, animations follow your desktop setting. Hotkeys, Huion, AI, Git and Health load on first use.
+The window samples sensors in the background while visible; keyboard preview updates run only on Dashboard and Keyboard.
 
 The tray icon (`l51cc tray`) shows CPU temperature and status and offers: scenes, Boost, Game mode, keyboard light, CPU power,
 fan mode (auto, curves, fixed speeds). Its icon gets a coloured dot: red when hot/throttling, amber in Boost, green during a game.
@@ -116,7 +152,13 @@ Middle-click opens the window. The tray also runs the automation below.
 
 * **Scene** = keyboard (effect, colour, brightness, speed) + fans (auto / manual / curve) + CPU power (profile or custom limits).
   Built-ins: Gaming (key glow, gaming curve, Performance), Work (white, auto fans, Balanced), Night (lights off, quiet curve,
-  Quiet), Stream (music lighting, balanced curve, Balanced). `l51cc scene` lists them, `l51cc scene gaming` applies one.
+  Quiet), Stream (music lighting, balanced curve, Balanced) and Creative. `l51cc scene` lists them, `l51cc scene gaming` applies one.
+* **Creative** (`l51cc scene creative`): warm white keys, automatic fans and Performance CPU power. Selecting it manually also
+  sets Discrete as the default for new L51 launches. Per-app choices still win, including System. Fully quit an app before relaunching it.
+  On the Huion K20, unassigned keys 1–4 get undo, redo, smaller brush and larger brush; 17–18 get pan (Space) and save.
+  Saved bindings, including disabled buttons, and the dial preset are untouched. The workspace defaults persist until you manually
+  select another scene. Temporary game/quiet-hour automation changes hardware only. Restart an already-running tray and Keydial
+  service after upgrading to pick up the new scene and bindings.
 * **Boost** (`Fn+B`, `l51cc boost on|off`): Performance profile + fans at 100 %. It remembers what you had and restores it.
 * **Game mode** (`Fn+G`): turns the Windows key off. While it is on, the hotkey service keeps the keyboard grabbed and re-injects
   every key except Meta. Keyboard LEDs (Caps Lock) cannot be updated during game mode because the device is read-only for your user.
@@ -214,7 +256,7 @@ l51cc power quiet              # quiet | balanced | performance
 l51cc power --pl1 30 --pl2 45 --turbo off --epp balance_power
 l51cc dial --status            # Huion Keydial K20: settings and key bindings (l51cc dial --help)
 l51cc keys --list              # hotkey bindings
-l51cc window [--page keyboard] # open the window (pages: dashboard scenes keyboard fans power hotkeys huion health)
+l51cc window [--page keyboard] # open the window (pages: dashboard monitor scenes keyboard fans power hotkeys huion health gpu settings)
 l51cc tray
 ```
 
@@ -261,7 +303,8 @@ installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at bo
 
 ## Privacy and permissions
 
-* The app makes no network connections: no telemetry, no accounts, no update checks. Settings are in `~/.config/l51cc/config.json`.
+* Settings are stored in `~/.config/l51cc/config.json`. Treat this file as private: it can contain AI credentials. AI provider tests,
+  configured service checks, Git operations and installer downloads may use the network. Monitoring does not upload your readings.
 * The music effects read the *monitor* of your audio output (never the microphone) and keep nothing.
 * Key glow stores only each key's position on the keyboard for about 1.5 s, never which key or any text.
 * The hotkey service reads the laptop's keyboard (it grabs it only while Fn is held, or in game mode). The Keydial service reads
@@ -276,7 +319,10 @@ installs `system/l51cc-tmpfiles.conf` which gives the `wheel` group access at bo
 ```sh
 sudo dnf remove l51-control-center        # RPM install
 bash install-drivers.sh --uninstall       # git checkout: removes the drivers, rules and rebuild service
-rm -rf ~/.config/l51cc ~/.local/bin/l51cc # your settings (and the git-checkout launcher)
+# Per-user install only, default XDG paths:
+rm -f ~/.local/bin/l51cc ~/.config/autostart/l51cc-tray.desktop
+rm -f ~/.local/share/applications/io.github.manaphassan.L51ControlCenter.desktop ~/.local/share/icons/hicolor/scalable/apps/l51cc.svg
+rm -rf ~/.local/share/l51cc/app            # installed copy; settings and backups retained
 ```
 
 ## Contributing and support

@@ -154,8 +154,8 @@ class Sparkline(Gtk.DrawingArea):
         cr.arc(pts[-1][0], pts[-1][1], 4, 0, 2 * math.pi)
         cr.fill()
 
-        # Metro: current value label beside the dot
-        if vals:
+        # Compact dashboard charts already show a large reading above the plot.
+        if h >= 36 and pts[-1][1] >= 20:
             _text(self, cr, f"{vals[-1]:.0f}",
                   "Sans Bold 9", pts[-1][0] - 6, pts[-1][1] - 12,
                   (r, g, b, 0.85), align="right")
@@ -178,6 +178,7 @@ class Gauge(Gtk.DrawingArea):
     def update(self, frac: float, big: str, small: str = "", color=None) -> None:
         self.frac = max(0.0, min(1.0, frac))
         self.big, self.small = big, small
+        self.update_property([Gtk.AccessibleProperty.DESCRIPTION], [f"{big} {small}".strip()])
         if color is not None:
             self.color = color
         self.queue_draw()
@@ -200,7 +201,7 @@ class Gauge(Gtk.DrawingArea):
             cr.stroke()
         # Metro: lighter weight for display numbers
         _text(area, cr, self.big, "Sans 28", cx, cy - 4, (fg.red, fg.green, fg.blue, 1))
-        _text(area, cr, self.small, "Sans 10", cx, cy + 24, (fg.red, fg.green, fg.blue, 0.5))
+        _text(area, cr, self.small, "Sans 10", cx, cy + 24, (fg.red, fg.green, fg.blue, 0.78))
 
 
 class KeyboardPreview(Gtk.DrawingArea):

@@ -21,11 +21,13 @@ SCENES = [
     ("Work", "Balanced, calm white keyboard, automatic fans", "l51-cpu-symbolic"),
     ("Night", "Quiet, lights off", "weather-clear-night-symbolic"),
     ("Stream", "Quiet, music-reactive lighting", "l51-music-symbolic"),
+    ("Creative", "Warm white, discrete GPU, Huion shortcuts", "applications-graphics-symbolic"),
 ]
 
 # (keys, title, subtitle)
 SHORTCUTS = [
     ("Fn + Alt + Space", "Open this app", None),
+    ("Ctrl + K", "Search commands and applications", "In Control Center"),
     ("Fn + B", "Boost", "Performance + max fans; press again to undo"),
     ("Fn + G", "Game mode", "Windows key off"),
     ("Fn + 1…4", "Switch scene", None),
@@ -145,7 +147,7 @@ def _scenes_page() -> Adw.StatusPage:
 
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
     box.append(grid)
-    hint = _label("Switch from the Dashboard, the tray, or Fn+1 to Fn+4", css="sub", wrap=True, xalign=0.5)
+    hint = _label("Switch from the Dashboard or tray. Fn+1 to Fn+4 select the first four defaults.", css="sub", wrap=True, xalign=0.5)
     hint.set_justify(Gtk.Justification.CENTER)
     box.append(hint)
     return _status_page(

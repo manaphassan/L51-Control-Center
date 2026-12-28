@@ -266,6 +266,7 @@ def _add(key: str, label: str, fn: Callable[[], str], repeat: bool = False) -> N
 
 _add("none", "Do nothing (pass through)", lambda: "")
 _add("open_app", "Open L51 Control Center", open_app)
+_add("open_monitor", "Open System Monitor", open_page("monitor"))
 for _page, _title in (("dashboard", "Dashboard"), ("scenes", "Scenes"), ("keyboard", "Keyboard"), ("fans", "Fans"), ("power", "Power"), ("hotkeys", "Hotkeys"), ("huion", "Huion"), ("health", "Health")):
     _add(f"open_{_page}", f"Open {_title} page", open_page(_page))
 _add("media_play_pause", "Media: play / pause", media("PlayPause"))
